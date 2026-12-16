@@ -1,0 +1,77 @@
+{
+  "about": "Narration for the 'how to start your photo book' tutorial, in Uzbek. Voice: VoiceLab 'Javohir — Bright presenter' (voice_fa56cecf-9b0b-45ba-9ec3-494efb5b301f), model lison, language uz, speed 1. Every clip was transcribed back with VoiceLab speech-to-text and compared with its text; `heard` is what came back. `words` are the recogniser's timestamps (ms into the clip) for the words the picture is timed against. `generation_id` re-downloads the same audio from the VoiceLab account without generating — and paying for — it again.",
+  "tts_note": "`say` is what was sent to the voice. It differs from `text` on purpose in two ways: straight apostrophes (o', g'), which is what VoiceLab's own Uzbek examples use, and the brand spelled as it is spoken — 'er es piksel nuqta uz' — which the recogniser wrote back as 'rspixel.uz' both times.",
+  "lines": [
+    {
+      "id": "L01", "file": "L01.flac", "duration_ms": 7990, "generation_id": "gen_dSrGdJf6HqNXdUiq7KcAFLya",
+      "text": "Assalomu alaykum! Suratlaringizdan haqiqiy fotokitob yaratish juda oson. Buning uchun brauzeringizda rspixel.uz saytini oching.",
+      "say": "Assalomu alaykum! Suratlaringizdan haqiqiy fotokitob yaratish juda oson. Buning uchun brauzeringizda er es piksel nuqta uz saytini oching.",
+      "heard": "Assalomu alaykum, suratlaringizdan haqiqiy fotokitob yaratish juda oson, buning uchun brauzeringizda rspixel.uz saytini oching.",
+      "words": { "buning": 4288, "brauzeringizda": 4928, "rspixel": 5788, ".uz": 6508, "saytini": 6968, "oching": 7468, "end": 7728 }
+    },
+    {
+      "id": "L02", "file": "L02.flac", "duration_ms": 2780, "generation_id": "gen_-JtwPpypSwrcKE4KAH0Ahqv1",
+      "text": "Sayt ochilgach, «Kitob yaratish» tugmasini bosing.",
+      "say": "Sayt ochilgach, Kitob yaratish tugmasini bosing.",
+      "heard": "Sayt ochilgach, kitob yaratish tugmasini bosing.",
+      "words": { "kitob": 1096, "tugmasini": 1796, "bosing": 2256, "end": 2556 }
+    },
+    {
+      "id": "L03", "file": "L03.flac", "duration_ms": 3090, "generation_id": "gen_u7n2fp4GM4-rnYMia-B3am6H",
+      "text": "Avval kitob turini tanlang. Masalan, «Sayohat kitobi».",
+      "say": "Avval kitob turini tanlang. Masalan, Sayohat kitobi.",
+      "heard": "Avval kitob turini tanlang, masalan, sayohat kitobi.",
+      "words": { "masalan": 1776, "sayohat": 2216, "end": 2836 }
+    },
+    {
+      "id": "L04", "file": "L04.flac", "duration_ms": 7240, "generation_id": "gen_W81NBPbc87kdmJqOxurQiz7J",
+      "text": "Keyin kitob hajmini tanlang. Eng kichigi — oʻn olti varaq, bu oʻttiz ikki sahifa degani. Hajmni keyinroq ham oʻzgartirish mumkin.",
+      "say": "Keyin kitob hajmini tanlang. Eng kichigi o'n olti varaq, bu o'ttiz ikki sahifa degani. Hajmni keyinroq ham o'zgartirish mumkin.",
+      "heard": "Keyin kitob hajmini tanlang, eng kichigi o'n olti varaq bu o'ttiz ikki sahfa degani, hajmni keyinroq ham o'zgartirish mumkin.",
+      "words": { "eng": 1776, "o'n": 2336, "bu": 3076, "degani_end": 4756, "hajmni": 5056, "end": 6996 },
+      "replaces": { "generation_id": "gen_TEmw8UFRDz0ZTkmNzITUz9x5", "why": "The first take said '…varaq, ya'ni o'ttiz ikki sahifa' and the recogniser heard 'yana' — 'sixteen sheets plus another thirty-two pages', a wrong statement about the product. Whether the voice or the recogniser slipped cannot be told without ears, so the line was reworded until it could not be misheard." }
+    },
+    {
+      "id": "L05", "file": "L05.flac", "duration_ms": 5150, "generation_id": "gen_4j9FMHHYU6SMBjGysqd5hERL",
+      "text": "Endi muqova tanlaymiz. Tayyor dizaynlardan birini tanlang yoki oʻz rasmingizni ishlating.",
+      "say": "Endi muqova tanlaymiz. Tayyor dizaynlardan birini tanlang yoki o'z rasmingizni ishlating.",
+      "heard": "Endi muqova tanlaymiz, tayyor dizaynlardan birini tanlang yoki o'z rasmingizni ishlating.",
+      "words": { "tayyor": 1664, "tanlang": 2864, "yoki": 3264, "end": 4884 }
+    },
+    {
+      "id": "L06", "file": "L06.flac", "duration_ms": 4190, "generation_id": "gen_lGxu72gVKudpzZbJKfHRezGY",
+      "text": "Muharrir ochildi. «Rasm qoʻshish» tugmasini bosib, suratlaringizni yuklang.",
+      "say": "Muharrir ochildi. Rasm qo'shish tugmasini bosib, suratlaringizni yuklang.",
+      "heard": "Muharrir ochildi, rasm qo'shish tugmasini bosib, suratlaringizni yuklang.",
+      "words": { "rasm": 1164, "tugmasini": 2084, "bosib": 2524, "suratlaringizni": 2904, "end": 3924 }
+    },
+    {
+      "id": "L07", "file": "L07.flac", "duration_ms": 5640, "generation_id": "gen_-D8N9aKGw0CCsFgeDLYbS1P5",
+      "text": "Suratlar yuklangach, «Avto-joylash» tugmasini bosing, va ular sahifalarga avtomatik joylashadi.",
+      "say": "Suratlar yuklangach, Avto-joylash tugmasini bosing, va ular sahifalarga avtomatik joylashadi.",
+      "heard": "Suratlar yuklangach, avtojoylash tugmasini bosing va ular sahifalarga avtomatik joylashadi.",
+      "words": { "avtojoylash": 1480, "tugmasini": 2100, "bosing": 2560, "va": 2820, "end": 5380 }
+    },
+    {
+      "id": "L08", "file": "L08.flac", "duration_ms": 5420, "generation_id": "gen_SzEcyT2SVASGsUQucXXsyeId",
+      "text": "Sahifalarni varaqlab koʻring. Istasangiz, maketni oʻzgartiring, matn yoki stiker qoʻshing.",
+      "say": "Sahifalarni varaqlab ko'ring. Istasangiz, maketni o'zgartiring, matn yoki stiker qo'shing.",
+      "heard": "Sahifalarni varaqlab ko'ring, istasangiz maketni o'zgartiring, matn yoki stiker qo'shing.",
+      "words": { "istasangiz": 1856, "maketni": 2436, "matn": 3836, "stiker": 4576, "end": 5176 }
+    },
+    {
+      "id": "L09", "file": "L09.flac", "duration_ms": 6570, "generation_id": "gen_4ZpvYriEJZ7e8EWfrPn38eNb",
+      "text": "Kitob tayyor boʻlgach, «Koʻrish va buyurtma» tugmasini bosing. Biz uni chop etib, eshigingizgacha yetkazib beramiz.",
+      "say": "Kitob tayyor bo'lgach, Ko'rish va buyurtma tugmasini bosing. Biz uni chop etib, eshigingizgacha yetkazib beramiz.",
+      "heard": "Kitob tayyor bo'lgach, ko'rish va buyurtma tugmasini bosing, biz uni chop etib, eshigingizgacha yetkazib beramiz.",
+      "words": { "ko'rish": 1472, "tugmasini": 2312, "bosing": 2732, "biz": 3252, "end": 6332 }
+    },
+    {
+      "id": "L10", "file": "L10.flac", "duration_ms": 3060, "generation_id": "gen_T4qSbCs5UElUvPnQP0WCwCGz",
+      "text": "Boshlash uchun rspixel.uz saytiga kiring!",
+      "say": "Boshlash uchun er es piksel nuqta uz saytiga kiring!",
+      "heard": "Boshlash uchun rspixel.uz saytiga kiring.",
+      "words": { "rspixel": 820, ".uz": 1520, "saytiga": 2240, "end": 2840 }
+    }
+  ]
+}

@@ -1,2 +1,11 @@
 node_modules
 shots/
+
+# The tutorial recorder (tutorial/README.md). What is committed is the recipe
+# and the narration it is cut to; what it downloads and renders stays out of
+# the repository — the photographs are other people's, and the film is a
+# build product.
+tutorial/cache/
+tutorial/photos/
+tutorial/out/
+tutorial/frame.png
