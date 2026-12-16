@@ -80,3 +80,59 @@ def test_no_locale_repeats_a_key():
         found = ENTRY.findall(text[start:end])
         dupes = sorted({k for k in found if found.count(k) > 1})
         assert not dupes, f"{name} defines these twice: {dupes}"
+
+
+# ---------- a control named in running text must be called what it is ----------
+
+def _values() -> dict[str, dict[str, str]]:
+    """key -> string, per locale. Single-quoted literals on one line, which is
+    how every entry in the file is written; an entry that is not would simply
+    be absent here and fail the lookup below rather than pass unnoticed."""
+    text = I18N.read_text(encoding="utf-8")
+    starts = [(m.group(1), m.start()) for m in LOCALE.finditer(text)]
+    pair = re.compile(r"^ {4}'([^']+)':\s*'((?:[^'\\]|\\.)*)',?\s*$", re.M)
+    out: dict[str, dict[str, str]] = {}
+    for i, (name, start) in enumerate(starts):
+        end = starts[i + 1][1] if i + 1 < len(starts) else len(text)
+        out[name] = dict(pair.findall(text[start:end]))
+    return out
+
+
+VALUES = _values()
+
+# The apostrophe an Uzbek word is spelled with varies across this file (ʻ ʼ ‘
+# ’ and '), and that is a separate question from the one asked here. Compare
+# names with all of them — and case — folded away.
+_FOLD = re.compile(r"[ʻʼ‘’'`]")
+
+
+def _fold(s: str) -> str:
+    return _FOLD.sub("", s).casefold().strip()
+
+
+@pytest.mark.parametrize("locale", sorted(VALUES))
+def test_the_banner_names_the_button_that_exists(locale):
+    """`elig.place` tells the customer which button to press, by name.
+
+    In four of the five languages it named one that is not on the screen:
+    the button had become "Avto-joylash" / «Авторазмещение» and the banner
+    went on saying «Avto-toʼldirish» / «Автозаполнение» — directly underneath
+    it. Found while recording a tutorial, when the narrator said the button's
+    real name and the screen, in the same second, said another.
+
+    Nothing catches this kind of thing by itself: both strings are present,
+    both are translated, and each is fine on its own. So the rule is stated
+    here — a string that names a control must contain that control's label.
+    """
+    strings = VALUES[locale]
+    button = strings["tool.autofill"]
+    banner = strings["elig.place"]
+    assert _fold(button) in _fold(banner), (
+        f"{locale}: the banner says {banner!r} but the button it is pointing "
+        f"at is labelled {button!r}")
+
+
+def test_the_naming_check_can_actually_fail():
+    """Guards the guard: folded comparison of a renamed button must not match."""
+    assert _fold("Avto-joylash") not in _fold("«Avto-toʼldirish»ni bosing")
+    assert _fold("Avto-joylash") in _fold("«Avto-joylash»ni bosing")

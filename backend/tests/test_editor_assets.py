@@ -117,3 +117,47 @@ def test_code_references_carry_a_cache_stamp(app):
             js.read_text(encoding="utf-8"))
     unstamped = [u for u in refs if "?v=" not in u]
     assert not unstamped, f"unstamped code references in {name}: {unstamped}"
+
+
+@pytest.mark.parametrize("app", [a[0] for a in APPS])
+def test_a_module_is_imported_under_one_stamp(app):
+    """The other half of A61, and the half that has now been got wrong twice.
+
+    To a browser, `api.js?v=1` and `api.js?v=2` are two different modules:
+    each is fetched, each is evaluated, each has its own module scope. So when
+    a file's stamp is bumped in one importer and forgotten in another, the
+    page quietly runs two copies of it.
+
+    Twice that has been harmless by luck — the admin console's `orders.js`
+    and the editor's `upload.js` each held on to an old stamp for `api.js`,
+    a module that happens to keep no state. A module that DID keep state
+    (a cache, a token, a registry) would split it between the two copies and
+    fail in a way no error message would point at. And where files are cached
+    hard rather than revalidated, the stale importer would be handed the OLD
+    code: `upload.js` calling a function that only the new `api.js` has.
+
+    So: within one app, every reference to a given module names the same
+    stamp.
+    """
+    name, root, entry, sheets = next(a for a in APPS if a[0] == app)
+    seen: dict[str, set[str]] = {}
+
+    def note(ref: str, base: Path) -> None:
+        path, _, query = ref.partition("?")
+        target = (base / path).resolve()
+        seen.setdefault(str(target.relative_to(root.resolve())), set()).add(query)
+
+    for ref in re.findall(r'(?:src|href)\s*=\s*"((?:\./)?js/[^"]+)"',
+                          (root / entry).read_text(encoding="utf-8")):
+        note(ref, root)
+    for js in sorted((root / "js").glob("*.js")):
+        for ref in re.findall(
+                r"""(?:from|import)\s*\(?\s*['"](\.[^'"]+\.m?js[^'"]*)['"]""",
+                js.read_text(encoding="utf-8")):
+            note(ref, js.parent)
+
+    assert seen, f"found no module references in {name} — has the layout changed?"
+    split = {mod: sorted(q) for mod, q in seen.items() if len(q) > 1}
+    assert not split, (
+        f"{name} loads these modules under more than one stamp, which means "
+        f"more than one copy of each: {split}")
