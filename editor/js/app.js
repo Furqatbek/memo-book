@@ -867,8 +867,15 @@ function renderTray() {
   const placed = placedIds();
   const known = new Set(S.photos.map((p) => p.photo_id));
 
+  // A job's card stands in for its photo only until the server lists that
+  // photo. From then on the server's card IS the photo and the job is over —
+  // so it is forgotten here, not merely skipped. Skipped, it waited behind
+  // its photo for as long as the page stayed open, and the moment that photo
+  // was deleted it stepped back out: a spinner saying "Processing…" where
+  // the picture had been, with no × on it, until the next reload.
+  S.uploads = S.uploads.filter((job) => !(job.photo_id && known.has(job.photo_id)));
+
   for (const job of S.uploads) {
-    if (job.photo_id && known.has(job.photo_id)) continue;   // server card exists
     const card = h('div', { class: `ph-card job ${job.status}` });
     if (job.status === 'failed') {
       card.append(h('span', { class: 'badge err' }, t('tray.failed')));

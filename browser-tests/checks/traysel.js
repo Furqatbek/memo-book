@@ -55,6 +55,26 @@ fs.writeFileSync(EMPTY, Buffer.alloc(0)); // zero-byte -> job fails client-side
   console.log('card tooltip:', JSON.stringify(title));
   if (!/^\d+×\d+ px$/.test(title)) throw new Error('tooltip missing dims');
 
+  // --- one photo, deleted with its own × ---
+  /* These four were uploaded in this session, which is the case that matters:
+     each still has an upload job behind it. The tray draws a job's card —
+     a spinner and "Processing…" — whenever the server lists no photo for
+     that job, so a job that outlives its photo comes back as a card nobody
+     can dismiss, standing where the deleted picture was. Counting photos is
+     not enough to see it: the count was right all along. Count the cards. */
+  const cards = () => page.$$eval('#tray-grid .ph-card', (els) => ({
+    all: els.length,
+    jobs: els.filter((el) => el.classList.contains('job')).length,
+  }));
+  page.once('dialog', (d) => d.accept());
+  await page.click('#tray-grid .ph-card:nth-child(1) .ph-del');
+  await page.waitForFunction(
+    () => document.getElementById('tray-count').textContent.startsWith('3 '), undefined,
+    { timeout: 30000 });
+  let seen = await cards();
+  console.log('cards after deleting one with its ×:', JSON.stringify(seen));
+  if (seen.jobs || seen.all !== 3) throw new Error('a deleted photo left a card behind');
+
   // --- select mode: pick 2, delete ---
   const selHidden = await page.$eval('#btn-select-mode', (el) => el.classList.contains('hidden'));
   if (selHidden) throw new Error('select button hidden with photos present');
@@ -75,8 +95,11 @@ fs.writeFileSync(EMPTY, Buffer.alloc(0)); // zero-byte -> job fails client-side
   page.once('dialog', (d) => d.accept());
   await page.click('#btn-delete-sel');
   await page.waitForFunction(
-    () => document.getElementById('tray-count').textContent.startsWith('2 '), undefined,
+    () => document.getElementById('tray-count').textContent.startsWith('1 '), undefined,
     { timeout: 30000 });
+  seen = await cards();
+  console.log('cards after deleting the two picked:', JSON.stringify(seen));
+  if (seen.jobs || seen.all !== 1) throw new Error('deleted photos left cards behind');
   const stillSelecting = await page.$eval('#btn-select-mode', (el) => el.classList.contains('active'));
   console.log('select mode exited after delete:', !stillSelecting);
 
