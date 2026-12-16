@@ -8,6 +8,11 @@ Commons, in the order a trip would have taken them. This downloads whichever
 are not already in `cache/`, then turns them into the files the recording
 uploads.
 
+It also lists two `extras`, which go to `photos/extra/`. The film about the
+editor needs a photograph that is in the tray but on no page, and one that is
+not in the book at all until the film adds it; the film about starting a book
+never touches either.
+
 Three things happen to each, all so that the recording shows the editor
 behaving as it does for a customer with decent photos off a phone, rather
 than as it does for a test fixture:
@@ -54,6 +59,7 @@ from PIL import Image
 HERE = pathlib.Path(__file__).resolve().parent
 CACHE = HERE / "cache"
 DST = HERE / "photos"
+EXTRA = DST / "extra"
 MIN_W, MIN_H = 1213, 1701          # backend/app/domain/resolution.py, via editor/js/app.js
 EDITOR_MAX_EDGE = 3500             # editor/js/upload.js: MAX_EDGE
 UA = "rspixel-tutorial/1.0 (one-off download of CC0 photographs listed in photos.json)"
@@ -78,46 +84,68 @@ def fetch(photo: dict) -> pathlib.Path | None:
     return None
 
 
+def prepare(photo: dict, n: int, folder: pathlib.Path) -> dict | str:
+    """One photograph, ready to upload: its line for credits.json — or, if it
+    cannot be used, a sentence saying why."""
+    src = fetch(photo)
+    if src is None:
+        return f"{photo['id']}: could not be downloaded"
+    im = Image.open(src).convert("RGB")          # convert() drops EXIF with everything else
+    w, h = im.size
+    scale = min(1.0, max(1250 / w, 1750 / h))
+    if scale < 0.98:
+        im = im.resize((round(w * scale), round(h * scale)), Image.LANCZOS)
+    cap = min(1.0, EDITOR_MAX_EDGE / max(im.size))
+    if im.size[0] * cap < MIN_W or im.size[1] * cap < MIN_H:
+        return f"{photo['id']}: {im.size} would print soft once the editor caps it"
+    # Named the way a phone names them. The name shows on each tile for
+    # the second it takes to process, and "07-c043.jpg" is a filing
+    # system, not a photograph somebody took.
+    name = f"IMG_{4100 + n}.jpg"
+    # Nine in the morning on a spring day, then one photo every seven minutes.
+    stamp = (datetime(2026, 4, 18, 9, 0) + timedelta(minutes=7 * (n - 1))).strftime("%Y:%m:%d %H:%M:%S")
+    exif = Image.Exif()
+    exif[0x0132] = stamp                         # DateTime
+    exif.get_ifd(0x8769)[0x9003] = stamp         # Exif IFD -> DateTimeOriginal, the one the editor reads
+    im.save(folder / name, "JPEG", quality=90, optimize=True, exif=exif)
+    return {"file": name, "size": list(im.size),
+            **{k: photo[k] for k in ("title", "creator", "licence", "source")}}
+
+
 def main() -> int:
     manifest = json.loads((HERE / "photos.json").read_text(encoding="utf-8"))
     CACHE.mkdir(exist_ok=True)
-    DST.mkdir(exist_ok=True)
-    for old in DST.glob("*.jpg"):
-        old.unlink()
+    for folder in (DST, EXTRA):
+        folder.mkdir(parents=True, exist_ok=True)
+        for old in folder.glob("*.jpg"):
+            old.unlink()
 
-    credits, problems = [], []
-    for n, photo in enumerate(manifest["photos"], 1):
-        src = fetch(photo)
-        if src is None:
-            problems.append(f"{photo['id']}: could not be downloaded")
-            continue
-        im = Image.open(src).convert("RGB")          # convert() drops EXIF with everything else
-        w, h = im.size
-        scale = min(1.0, max(1250 / w, 1750 / h))
-        if scale < 0.98:
-            im = im.resize((round(w * scale), round(h * scale)), Image.LANCZOS)
-        cap = min(1.0, EDITOR_MAX_EDGE / max(im.size))
-        if im.size[0] * cap < MIN_W or im.size[1] * cap < MIN_H:
-            problems.append(f"{photo['id']}: {im.size} would print soft once the editor caps it")
-            continue
-        # Named the way a phone names them. The name shows on each tile for
-        # the second it takes to process, and "07-c043.jpg" is a filing
-        # system, not a photograph somebody took.
-        name = f"IMG_{4100 + n}.jpg"
-        # Nine in the morning on a spring day, then one photo every seven minutes.
-        stamp = (datetime(2026, 4, 18, 9, 0) + timedelta(minutes=7 * (n - 1))).strftime("%Y:%m:%d %H:%M:%S")
-        exif = Image.Exif()
-        exif[0x0132] = stamp                         # DateTime
-        exif.get_ifd(0x8769)[0x9003] = stamp         # Exif IFD -> DateTimeOriginal, the one the editor reads
-        im.save(DST / name, "JPEG", quality=90, optimize=True, exif=exif)
-        credits.append({"page": n, "file": name, "size": list(im.size),
-                        **{k: photo[k] for k in ("title", "creator", "licence", "source")}})
+    credits, extras, problems = [], [], []
+    album = manifest["photos"]
+    for n, photo in enumerate(album, 1):
+        got = prepare(photo, n, DST)
+        if isinstance(got, str):
+            problems.append(got)
+        else:
+            credits.append({"page": n, **got})
+    # The extras carry on the numbering, and so the clock: both were "taken"
+    # after everything in the album. That is what keeps one of them off the
+    # pages while it waits in the tray — auto-place fills a book oldest photo
+    # first, and stops when the pages run out.
+    for n, photo in enumerate(manifest.get("extras", []), len(album) + 1):
+        got = prepare(photo, n, EXTRA)
+        if isinstance(got, str):
+            problems.append(got)
+        else:
+            extras.append({"use": photo["use"], **got})
 
     (DST / "credits.json").write_text(json.dumps(
-        {"note": "What the demo album shows, page by page. All CC0.", "photos": credits},
+        {"note": "What the demo album shows, page by page — and, under extras, the two "
+                 "photographs only the editor film uses (photos/extra/). All CC0.",
+         "photos": credits, "extras": extras},
         ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
-    total = sum(p.stat().st_size for p in DST.glob("*.jpg")) / 1e6
-    print(f"{len(credits)} photos prepared in {DST} ({total:.1f} MB)")
+    total = sum(p.stat().st_size for p in DST.rglob("*.jpg")) / 1e6
+    print(f"{len(credits)} photos prepared in {DST}, {len(extras)} more in {EXTRA} ({total:.1f} MB)")
     if problems:
         print("NOT USABLE:")
         for line in problems:

@@ -1,6 +1,6 @@
 {
-  "about": "Narration for the 'how to start your photo book' tutorial, in Uzbek. Voice: VoiceLab 'Javohir — Bright presenter' (voice_fa56cecf-9b0b-45ba-9ec3-494efb5b301f), model lison, language uz, speed 1. Every clip was transcribed back with VoiceLab speech-to-text and compared with its text; `heard` is what came back. `words` are the recogniser's timestamps (ms into the clip) for the words the picture is timed against. `generation_id` re-downloads the same audio from the VoiceLab account without generating — and paying for — it again.",
-  "tts_note": "`say` is what was sent to the voice. It differs from `text` on purpose in two ways: straight apostrophes (o', g'), which is what VoiceLab's own Uzbek examples use, and the brand spelled as it is spoken — 'er es piksel nuqta uz' — which the recogniser wrote back as 'rspixel.uz' both times.",
+  "about": "Narration for the two tutorials, in Uzbek. L01–L10 are 'how to start your photo book' (films/start.js); E01–E07 are 'how to work in the editor' (films/editor.js), which then ends on L10 as well — the same sentence closes both, so it is the same clip. Voice: VoiceLab 'Javohir — Bright presenter' (voice_fa56cecf-9b0b-45ba-9ec3-494efb5b301f), model lison, language uz, speed 1. Every clip was transcribed back with VoiceLab speech-to-text and compared with its text; `heard` is what came back. `words` are the recogniser's timestamps (ms into the clip) for the words the picture is timed against. `generation_id` re-downloads the same audio from the VoiceLab account without generating — and paying for — it again.",
+  "tts_note": "`say` is what was sent to the voice. It differs from `text` on purpose in three ways: straight apostrophes (o', g'), which is what VoiceLab's own Uzbek examples use; no quotation marks round the name of a button, which are for the eye; and the brand spelled as it is spoken — 'er es piksel nuqta uz' — which the recogniser wrote back as 'rspixel.uz' both times.",
   "lines": [
     {
       "id": "L01", "file": "L01.flac", "duration_ms": 7990, "generation_id": "gen_dSrGdJf6HqNXdUiq7KcAFLya",
@@ -72,6 +72,55 @@
       "say": "Boshlash uchun er es piksel nuqta uz saytiga kiring!",
       "heard": "Boshlash uchun rspixel.uz saytiga kiring.",
       "words": { "rspixel": 820, ".uz": 1520, "saytiga": 2240, "end": 2840 }
+    },
+    {
+      "id": "E01", "file": "E01.flac", "duration_ms": 3340, "generation_id": "gen_45V88fXdGcB3T4sPs8ZKQ7sB",
+      "text": "Keling, muharrirda kitobni qanday tahrirlashni koʻramiz.",
+      "say": "Keling, muharrirda kitobni qanday tahrirlashni ko'ramiz.",
+      "heard": "Keling, muharrirda kitobni qanday tahrirlashni ko'ramiz.",
+      "words": { "keling": 56, "muharrirda": 716, "end": 3096 }
+    },
+    {
+      "id": "E02", "file": "E02.flac", "duration_ms": 4920, "generation_id": "gen_uj0dp138OG9VrYPNEPS4OKa_",
+      "text": "Sahifa koʻrinishini oʻzgartirish uchun «Maket» tugmasini bosing va yoqqanini tanlang.",
+      "say": "Sahifa ko'rinishini o'zgartirish uchun Maket tugmasini bosing va yoqqanini tanlang.",
+      "heard": "Sahifa ko'rinishini o'zgartirish uchun maket tugmasini bosing va yoqqanini tanlang.",
+      "words": { "maket": 2020, "tugmasini": 2360, "bosing": 2940, "va": 3260, "yoqqanini": 3720, "tanlang": 4320, "end": 4700 }
+    },
+    {
+      "id": "E03", "file": "E03.flac", "duration_ms": 3540, "generation_id": "gen_hxoZtx-xI6BQdlC40GNS4RSD",
+      "text": "Boʻsh joyga rasm qoʻyish uchun pastdagi rasmlardan birini bosing.",
+      "say": "Bo'sh joyga rasm qo'yish uchun pastdagi rasmlardan birini bosing.",
+      "heard": "Bo'sh joyga rasm qo'yish uchun pastdagi rasmlardan birini bosing.",
+      "words": { "bo'sh": 88, "rasm": 808, "pastdagi": 1608, "rasmlardan": 2068, "birini": 2548, "bosing": 2948, "end": 3268 }
+    },
+    {
+      "id": "E04", "file": "E04.flac", "duration_ms": 4840, "generation_id": "gen_1nsM6K4G5T6qDGUXTRsPO4pB",
+      "text": "Rasmni sahifadan olib tashlash uchun avval uni, soʻng «Olib tashlash» tugmasini bosing.",
+      "say": "Rasmni sahifadan olib tashlash uchun avval uni, so'ng Olib tashlash tugmasini bosing.",
+      "heard": "Rasmni sahifadan olib tashlash uchun avval uni, so'ng olib tashlash tugmasini bosing.",
+      "words": { "avval": 2100, "uni": 2520, "so'ng": 2880, "olib2": 3240, "tugmasini": 3860, "bosing": 4320, "end": 4600 }
+    },
+    {
+      "id": "E05", "file": "E05.flac", "duration_ms": 5470, "generation_id": "gen_fzySuzZ0c3_i4UlrF7B7f0Je",
+      "text": "Yangi rasm yuklash uchun «Rasm qoʻshish» tugmasini bosing. U roʻyxatning oxirida paydo boʻladi.",
+      "say": "Yangi rasm yuklash uchun Rasm qo'shish tugmasini bosing. U ro'yxatning oxirida paydo bo'ladi.",
+      "heard": "Yangi rasm yuklash uchun rasm qo'shish tugmasini bosing, u ro'yxatning oxirida paydo bo'ladi.",
+      "words": { "rasm2": 1756, "tugmasini": 2516, "bosing": 2936, "u": 3436, "oxirida": 4216, "paydo": 4596, "end": 5216 }
+    },
+    {
+      "id": "E06", "file": "E06.flac", "duration_ms": 6240, "generation_id": "gen_PkHQ50olMqzv65rRr1st3pmH",
+      "text": "Stiker qoʻshish uchun «Stikerlar» boʻlimini oching, keraklisini tanlang va barmogʻingiz bilan joyiga suring.",
+      "say": "Stiker qo'shish uchun Stikerlar bo'limini oching, keraklisini tanlang va barmog'ingiz bilan joyiga suring.",
+      "heard": "Stiker qo'shish uchun stikerlar bo'limini oching, keraklisini tanlang va barmog'ingiz bilan joyiga suring.",
+      "words": { "stikerlar": 1460, "oching": 2520, "keraklisini": 3100, "tanlang": 3600, "va": 4100, "barmog'ingiz": 4500, "joyiga": 5440, "suring": 5720, "end": 6020 }
+    },
+    {
+      "id": "E07", "file": "E07.flac", "duration_ms": 6500, "generation_id": "gen_T0_dawisibTsl_1A3oAZB6yr",
+      "text": "«Matn» tugmasi bilan yozuv ham qoʻshishingiz mumkin. Kitob tayyor boʻlgach, «Koʻrish va buyurtma» tugmasini bosing.",
+      "say": "Matn tugmasi bilan yozuv ham qo'shishingiz mumkin. Kitob tayyor bo'lgach, Ko'rish va buyurtma tugmasini bosing.",
+      "heard": "Matn tugmasi bilan yozuv ham qo'shishingiz mumkin, kitob tayyor bo'lgach, ko'rish va buyurtma tugmasini bosing.",
+      "words": { "matn": 280, "mumkin": 2560, "mumkin_end": 2900, "kitob": 3220, "ko'rish": 4680, "tugmasini": 5560, "bosing": 5980, "end": 6260 }
     }
   ]
 }

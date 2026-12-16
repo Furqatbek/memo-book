@@ -1,7 +1,12 @@
 #!/usr/bin/env python3
-"""Turn what record.js saw into the tutorial film.
+"""Turn what record.js saw into a tutorial film.
 
-    python assemble.py [out/tape.json] [out/rspixel-tutorial-uz.mp4] [voice/]
+    python assemble.py              # out/start/tape.json  -> out/rspixel-tutorial-uz.mp4
+    python assemble.py editor       # out/editor/tape.json -> out/rspixel-editor-uz.mp4
+    python assemble.py path/to/tape.json [film.mp4] [voice/]
+
+The tape says which film it is and what the file is called; `TUT_OUT` moves
+`out/` for this script exactly as it does for record.js.
 
 Three jobs:
 
@@ -10,10 +15,14 @@ Three jobs:
   here, frame by frame, not by ffmpeg (see "frames onto the grid"). The
   stretches record.js marked are squeezed by their factor, and everything
   after them, the narration included, moves up by what was saved. There are
-  two kinds, and only one of them changes what the viewer sees: a HURRIED
-  stretch is real waiting (an upload, a render) shown faster than it happened;
-  a SLOW stretch was recorded in slow motion precisely so that squeezing it
-  gives life-speed motion with more frames in it (record.js, Tape.slowly).
+  three kinds, and they are not the same kind of liberty. A HURRIED stretch is
+  real waiting (an upload, a render) shown faster than it happened. A SLOW
+  stretch was recorded in slow motion precisely so that squeezing it gives
+  life-speed motion with more frames in it (record.js, Tape.slowly) — the
+  viewer sees nothing they would not see on a phone. A CUT is not shown at
+  all: the film goes from the picture before it to the picture after. Every
+  one of them is printed below with where it falls and how long it really
+  took, so that what was left out is on the record.
   The voice is never squeezed, only the picture under it, and record.js keeps
   its cues on this same clock (Tape.film) so they still land.
 
@@ -25,18 +34,22 @@ Three jobs:
 """
 import itertools
 import json
+import os
 import pathlib
 import subprocess
 import sys
 
 HERE = pathlib.Path(__file__).resolve().parent
-# Resolved, because ffmpeg reads the paths in a concat list relative to the
-# LIST, not to wherever it was started from: a relative tape path here used to
-# produce "out/out/frames/…" and a film that would not build.
-tape_path = (pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else HERE / "out" / "tape.json").resolve()
-out_path = (pathlib.Path(sys.argv[2]) if len(sys.argv) > 2 else HERE / "out" / "rspixel-tutorial-uz.mp4").resolve()
+OUT = pathlib.Path(os.environ.get("TUT_OUT") or HERE / "out")
+which = sys.argv[1] if len(sys.argv) > 1 else "start"
+# Resolved, because the frames are named relative to the tape and this may be
+# started from anywhere.
+tape_path = (pathlib.Path(which) if which.endswith(".json") else OUT / which / "tape.json").resolve()
+if not tape_path.exists():
+    sys.exit(f"no tape at {tape_path} — record it first: node record.js {which if not which.endswith('.json') else ''}")
 tape_dir = tape_path.parent
 tape = json.loads(tape_path.read_text())
+out_path = (pathlib.Path(sys.argv[2]) if len(sys.argv) > 2 else OUT / tape["output"]).resolve()
 VOICE = (pathlib.Path(sys.argv[3]) if len(sys.argv) > 3 else HERE / "voice").resolve()
 # narration.json says which clip is which line; the tape only says when.
 narr = {l["id"]: l for l in json.loads((HERE / "narration.json").read_text(encoding="utf-8"))["lines"]}
@@ -64,7 +77,8 @@ def film_time(t: float) -> float:
         if t <= f["a"]:
             break
         span = min(t, f["b"]) - f["a"]
-        saved += span - span / f["factor"]
+        # A cut takes no time at all; the others take their share.
+        saved += span if f.get("kind") == "cut" else span - span / f["factor"]
     return max(0.0, (t - t0 - saved) / 1000.0)
 
 
@@ -140,9 +154,13 @@ if ffmpeg.wait():
 print(f"{out_path}  {total:.1f}s  {out_path.stat().st_size / 1e6:.1f} MB")
 print("narration starts at:", ", ".join(f"{c['id']} {film_time(c['t']):.2f}s" for c in tape["audio"]))
 for f in fast:
+    took = (f["b"] - f["a"]) / 1000
+    if f.get("kind") == "cut":
+        print(f"  {film_time(f['a']):6.2f}s            a cut: {took:.1f}s that happened and is not shown")
+        continue
     what = ("recorded slow, shown at life speed" if f.get("kind") == "slow"
             else "real waiting, shown faster than it happened")
-    print(f"  {film_time(f['a']):6.2f}s – {film_time(f['b']):6.2f}s  x{f['factor']:g}  {what}")
+    print(f"  {film_time(f['a']):6.2f}s – {film_time(f['b']):6.2f}s  x{f['factor']:g}  {what} ({took:.1f}s)")
 
 # ---- the audit: is the motion smooth? ----
 # Frames exist only where the screen changed, so frames close together are
@@ -158,10 +176,15 @@ for f in fast:
 # Counted on the grid above, so it is the film's own frames being counted: of
 # the output frames in each movement, how many show a picture the one before
 # did not.
+#
+# A cut ends a movement whatever the clock says: the last frame before it and
+# the first after are no time apart on the film, and are not the same motion.
 starts_at = sorted((film_time(c["t"]), c["id"]) for c in tape["audio"])
+cuts = [f["a"] for f in fast if f.get("kind") == "cut"]
 runs, first = [], 0
 for i in range(1, len(times) + 1):
-    if i == len(times) or times[i] - times[i - 1] > 0.125:
+    if (i == len(times) or times[i] - times[i - 1] > 0.125
+            or any(seq[i - 1]["t"] <= c < seq[i]["t"] for c in cuts)):
         a, b = times[first], times[i - 1]
         if i - first >= 6 and b - a >= 0.3:
             slots = grid[int(a * FPS) + 1:int(b * FPS) + 1]
@@ -179,32 +202,25 @@ for a, b, fps in choppy:
 # The picture is paced by the voice, so this is checkable rather than a matter
 # of opinion. Each tap that the narration calls for is meant to fall inside a
 # stretch of its line — from the word that names the action to the word that
-# ends the thought — as the recogniser timed them. A tap outside its window
-# means the choreography and the audio have come apart, and the film says
-# "press this" about a button that was pressed a second ago.
-WINDOW = {   # tap label: (line, from this word, to this word)
-    "go": ("L01", "oching", "end"),
-    "Kitob yaratish": ("L02", "bosing", "end"),
-    "Sayohat kitobi": ("L03", "masalan", "end"),
-    "16 varaq": ("L04", "hajmni", "end"),
-    "Rasm qoʻshish": ("L06", "tugmasini", "suratlaringizni"),
-    "Avto-joylash": ("L07", "bosing", "va"),
-    "Koʻrish va buyurtma": ("L09", "bosing", "biz"),
-}
+# ends the thought — as the recogniser timed them. The film's script says
+# which stretch when it makes the tap (`within`, in films/*.js) and record.js
+# writes that down beside the moment the finger pressed. A tap outside its
+# window means the choreography and the audio have come apart, and the film
+# says "press this" about a button that was pressed a second ago.
 SLACK = 0.30   # a finger arrives a beat before or after a syllable; more than this is audible
 starts = {c["id"]: film_time(c["t"]) for c in tape["audio"]}
 print("\ntap                    at        into its line   should fall in     ")
 late = 0
 for m in tape["marks"]:
-    what = m["label"][4:] if m["label"].startswith("tap ") else None
-    if what not in WINDOW:
+    if "within" not in m:
         continue
-    line, a, b = WINDOW[what]
+    what = m["label"].split(" ", 1)[-1]
+    line, a, b = m["within"]
     into = film_time(m["t"]) - starts[line]
     lo, hi = narr[line]["words"][a] / 1000, narr[line]["words"][b] / 1000
     ok = lo - SLACK <= into <= hi + SLACK
     late += not ok
     print(f"{what:22} {film_time(m['t']):6.2f}s   {into:6.2f}s        {lo:5.2f}–{hi:5.2f}s  "
-          f"({a} … {b})  {'ok' if ok else 'OUT OF STEP'}")
+          f"({line}: {a} … {b})  {'ok' if ok else 'OUT OF STEP'}")
 if late:
     sys.exit(f"{late} tap(s) out of step with the narration")

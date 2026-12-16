@@ -290,5 +290,26 @@
    "source": "https://commons.wikimedia.org/wiki/File:Pastki_sharsharasi.jpg",
    "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/b/ba/Pastki_sharsharasi.jpg/1280px-Pastki_sharsharasi.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail"
   }
+ ],
+ "extras_about": "Two more, for the film about the editor (films/editor.js). Neither is on a page when that film begins. 'spare' is already in the tray, so that there is a photograph to put on a page without using one twice; 'new' is not in the book at all until the film uploads it. Same rules as the album: CC0, and large enough that the editor's low-resolution warning stays quiet. Both were chosen to look nothing like the photograph they share a page with — the first choice for 'spare' was a second shot of the same waterfall, and a page with two near-identical pictures on it made it impossible to see which one the film had just removed.",
+ "extras": [
+  {
+   "use": "spare",
+   "id": "c047",
+   "title": "Pastki sharsharasi (2).jpg",
+   "creator": "Mrshaxas",
+   "licence": "CC0",
+   "source": "https://commons.wikimedia.org/wiki/File:Pastki_sharsharasi_(2).jpg",
+   "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/b/be/Pastki_sharsharasi_%282%29.jpg/1280px-Pastki_sharsharasi_%282%29.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail"
+  },
+  {
+   "use": "new",
+   "id": "c017",
+   "title": "Little mountain.jpg",
+   "creator": "Omina006",
+   "licence": "CC0",
+   "source": "https://commons.wikimedia.org/wiki/File:Little_mountain.jpg",
+   "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/1/19/Little_mountain.jpg/1280px-Little_mountain.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail"
+  }
  ]
 }

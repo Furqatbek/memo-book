@@ -1,17 +1,25 @@
 #!/usr/bin/env node
-/* Record the "how to start your photo book" tutorial — the picture half.
+/* Record a tutorial film — the picture half.
+ *
+ *   node record.js            # films/start.js:  how to reach the site and start a book
+ *   node record.js editor     # films/editor.js: how to work in the editor
+ *
+ * Both against http://127.0.0.1:8000 (see serve.sh), both into out/<film>/.
  *
  * Drives the real site and the real editor on a phone-sized screen, in Uzbek,
  * and writes every frame the browser painted, with the moment it was painted,
  * plus the moment each line of narration should begin. assemble.py turns that
  * into a film; this file only watches and takes notes.
  *
- *   node record.js            # against http://127.0.0.1:8000 (see serve.sh)
+ * What is here is the camera, the clock and the finger, which every film
+ * shares. What happens in front of them — the scenes — is one file per film,
+ * in films/.
  *
  * THE PICTURE IS PACED BY THE VOICE, NOT THE OTHER WAY ROUND. Each scene knows
  * how long its line is and when its key words fall (narration.json, from the
  * transcription of the actual audio), so a tap lands on the word that names
- * the button rather than roughly near it.
+ * the button rather than roughly near it. Every such tap says which stretch
+ * of its line it belongs in (`within`), and assemble.py holds it to that.
  *
  * WHAT IS REAL AND WHAT IS NOT. The site and the editor are the product,
  * untouched: nothing is injected into them but a touch indicator, which draws
@@ -30,7 +38,17 @@ const path = require('path');
 const { performance } = require('perf_hooks');
 
 const ROOT = __dirname;
-const OUT = process.env.TUT_OUT || path.join(ROOT, 'out');
+const NAME = process.argv[2] || 'start';
+if (!/^[a-z][a-z0-9-]*$/.test(NAME) || !fs.existsSync(path.join(ROOT, 'films', `${NAME}.js`))) {
+  const have = fs.readdirSync(path.join(ROOT, 'films')).filter((f) => f.endsWith('.js')).map((f) => f.slice(0, -3));
+  console.error(`no such film: ${NAME}\nusage: node record.js [${have.join('|')}]`);
+  process.exit(64);
+}
+const FILM = require(path.join(ROOT, 'films', `${NAME}.js`));
+/* A folder per film, so that shooting one never throws away the frames — or
+   the finished file, which assemble.py puts beside these folders — of the
+   other. */
+const OUT = path.join(process.env.TUT_OUT || path.join(ROOT, 'out'), NAME);
 const BASE = (process.env.TUT_BASE || 'http://127.0.0.1:8000').replace(/\/+$/, '');
 const PHOTO_DIR = process.env.TUT_PHOTOS || path.join(ROOT, 'photos');
 const COVER = process.env.TUT_COVER || 'uzbekistanregistan';
@@ -43,8 +61,17 @@ const SCALE = 2;
 
 const LINES = Object.fromEntries(
   JSON.parse(fs.readFileSync(path.join(ROOT, 'narration.json'), 'utf8')).lines.map((l) => [l.id, l]));
+/* The album, in the order it was taken… */
 const PHOTOS = fs.readdirSync(PHOTO_DIR).filter((f) => /\.jpe?g$/i.test(f)).sort()
   .map((f) => path.join(PHOTO_DIR, f));
+/* …and the photographs that are not in it, by what they are for (photos.json,
+   `extras`): { spare: '…/extra/IMG_4133.jpg', new: '…/extra/IMG_4134.jpg' }. */
+const EXTRA = (() => {
+  try {
+    const credits = JSON.parse(fs.readFileSync(path.join(PHOTO_DIR, 'credits.json'), 'utf8'));
+    return Object.fromEntries((credits.extras || []).map((e) => [e.use, path.join(PHOTO_DIR, 'extra', e.file)]));
+  } catch { return {}; }
+})();
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -68,33 +95,40 @@ class Tape {
      intervals; the two have to agree or the taps drift off the words. */
   film(t = this.now()) {
     let saved = 0;
-    const spans = this.hurrying ? [...this.fast, { a: this.hurrying.a, b: Infinity, factor: this.hurrying.factor }] : this.fast;
+    const spans = this.hurrying ? [...this.fast, { ...this.hurrying, b: Infinity }] : this.fast;
     for (const f of spans) {
       if (t <= f.a) continue;
       const span = Math.min(t, f.b) - f.a;
-      saved += span - span / f.factor;
+      saved += f.kind === 'cut' ? span : span - span / f.factor;
     }
     return t - (this.t0 ?? t) - saved;
   }
   async start() {
     this.cdp.on('Page.screencastFrame', (f) => {
-      const t = this.now();
-      const name = `frames/${String(++this.n).padStart(6, '0')}.jpg`;
-      this.frames.push({ file: name, t });
-      this.pending.push(fs.promises.writeFile(path.join(this.dir, name), Buffer.from(f.data, 'base64')));
+      // Inside a cut nothing is kept but the newest picture, and that only in
+      // memory: see `cut`.
+      if (this.cutting) this.held = f.data; else this.keep(f.data, this.now());
       this.cdp.send('Page.screencastFrameAck', { sessionId: f.sessionId }).catch(() => {});
     });
     await this.cdp.send('Page.startScreencast', { format: 'jpeg', quality: 93, everyNthFrame: 1 });
   }
+  keep(data, t) {
+    const name = `frames/${String(++this.n).padStart(6, '0')}.jpg`;
+    this.frames.push({ file: name, t });
+    this.pending.push(fs.promises.writeFile(path.join(this.dir, name), Buffer.from(data, 'base64')));
+  }
   clap() { this.t0 = this.now(); }
   say(id, at = this.now()) { this.audio.push({ id, t: at }); this.mark(`say ${id}`); }
-  mark(label) { this.marks.push({ label, t: this.now() }); }
+  /* `more` rides along into tape.json — a tap's `within`, for the audit. */
+  mark(label, more) { this.marks.push({ label, t: this.now(), ...more }); }
   /* Wait `ms` of FILM time, which is the only kind of waiting a scene should
      do once the clapperboard has gone: inside a hurried or a slowed stretch
      the film's clock runs slower than the wall's, and a pause written as "a
      quarter of a second" has to be a quarter of a second when it is watched. */
   async rest(ms) {
-    if (this.t0 === null) return sleep(ms);
+    // Before the clapperboard there is no film clock, and inside a cut it is
+    // stopped: waiting for it to reach anything would be waiting for ever.
+    if (this.t0 === null || this.cutting) return sleep(ms);
     const until = this.film() + ms;
     for (;;) {
       const d = until - this.film();
@@ -113,6 +147,34 @@ class Tape {
     try { return await fn(); } finally {
       this.hurrying = null;
       this.fast.push({ a, b: this.now(), factor, kind });
+    }
+  }
+  /* Not shown at all. The film goes straight from the last picture before
+     `fn` to the picture `fn` leaves behind, the way a cut does, and the clock
+     does not move while it runs.
+
+     For getting from one place to another when the journey is not the
+     subject: the film about the editor opens on a card and then has to be
+     inside a finished book, and nobody needs to watch the book being
+     reopened. It is the opposite of `hurry`, which is for waiting the viewer
+     SHOULD know happened (an upload takes time; say so, faster). Nothing a
+     customer would have to do themselves belongs in here unless the film says
+     so out loud or README.md does — a cut is where a tutorial can lie by
+     leaving out, so each one is listed by assemble.py with how long it hid.
+
+     The frames painted meanwhile are not written anywhere. Only the newest
+     is held, and it becomes the first picture after the cut — so `fn` should
+     not return until the screen has stopped changing. */
+  async cut(fn) {
+    const a = this.now();
+    this.hurrying = { a, kind: 'cut' }; this.cutting = true; this.held = null;
+    try { return await fn(); } finally {
+      const b = this.now();
+      this.cutting = false; this.hurrying = null;
+      if (this.held) this.keep(this.held, b);
+      this.held = null;
+      this.fast.push({ a, b, kind: 'cut' });
+      this.mark('cut');
     }
   }
   /* The same arithmetic for the opposite reason: a stretch RECORDED slowly and
@@ -164,7 +226,7 @@ class Tape {
     await this.cdp.send('Page.stopScreencast').catch(() => {});
     await Promise.all(this.pending);
     fs.writeFileSync(path.join(this.dir, 'tape.json'), JSON.stringify({
-      view: VIEW, scale: SCALE, t0: this.t0, end,
+      film: NAME, output: FILM.output, view: VIEW, scale: SCALE, t0: this.t0, end,
       frames: this.frames, audio: this.audio, fast: this.fast, marks: this.marks,
     }));
   }
@@ -184,6 +246,8 @@ const FINGER = () => {
   transition:opacity .15s ease,transform .2s cubic-bezier(.2,.7,.3,1),background .12s ease}
 .tut-dot.on{opacity:1;transform:scale(1)}
 .tut-dot.press{transform:scale(.74);background:rgba(36,86,214,.46)}
+.tut-dot.hold{transform:scale(1.1);background:rgba(36,86,214,.07);
+  box-shadow:0 0 0 2.5px rgba(36,86,214,.9),0 3px 12px rgba(0,0,0,.28)}
 .tut-ring{position:absolute;width:44px;height:44px;margin:-22px 0 0 -22px;border-radius:50%;
   border:3px solid rgba(36,86,214,.8);animation:tut-ring .6s ease-out forwards}
 @keyframes tut-ring{from{transform:scale(.75);opacity:.95}to{transform:scale(2.5);opacity:0}}
@@ -212,6 +276,15 @@ const FINGER = () => {
       r.addEventListener('animationend', () => r.remove());
       dot.classList.remove('press'); dot.classList.remove('on');
     },
+    /* A finger that stays down and goes somewhere. While it holds something
+       the dot opens into a ring, so that the thing held can be seen through
+       it: a sticker on a phone is smaller than a fingertip, and the first cut
+       of the drag was a blue blob crossing a photograph with nothing visibly
+       under it. `lift` lets go without the tap's expanding ring: that ring
+       says "tapped", and the end of a drag is not a tap. */
+    hold() { dot.classList.add('hold'); },
+    move(x, y) { dot.style.left = `${x}px`; dot.style.top = `${y}px`; },
+    lift() { dot.classList.remove('hold'); dot.classList.remove('press'); dot.classList.remove('on'); },
     /* "This one" — a gold outline around a control that is being named but
        not pressed. Gold rather than the blue of a tap, so the two never read
        as the same gesture. */
@@ -253,6 +326,53 @@ const FINGER = () => {
         requestAnimationFrame(step);
       });
     },
+    /* A flick: the finger (already down at x, y — see `flick` outside) drags
+       the list a little way, lets go, and the list carries on by itself to
+       `top` and settles. What a thumb does to a list it wants the end of.
+
+       Two halves, and the join is the whole trick: the drag speeds up
+       (distance as the square of time) and the coast slows down (a cubic),
+       and the coast is given exactly as long as makes its first instant as
+       fast as the drag's last. A list that left the finger at any other
+       speed would visibly lurch or stall at the moment of letting go.
+
+       The list moves because this moves it, not because the finger does: the
+       dot is a drawing. That is the same bargain as `scroll` above, with a
+       hand drawn on it — and for the same reason, a movement that has to end
+       on a word cannot be left to the browser's own momentum.
+
+       Frame stamps only, as in `scroll`. */
+    flick(sel, x, y, top, reach, dragMs) {
+      const el = document.querySelector(sel);
+      if (!el) return Promise.resolve(false);
+      const from = el.scrollTop;
+      const dist = Math.max(0, Math.min(top, el.scrollHeight - el.clientHeight)) - from;
+      if (Math.abs(dist) < 8) { dot.classList.remove('on'); return Promise.resolve(false); }
+      // The finger's share: about half the way, but never further than a
+      // thumb reaches across the list it is on.
+      const d1 = Math.sign(dist) * Math.min(Math.abs(dist) * 0.55, reach); const d2 = dist - d1;
+      const coastMs = 1.5 * dragMs * (d2 / d1);
+      dot.classList.add('press');
+      let t0 = null;
+      return new Promise((res) => {
+        const step = (now) => {
+          if (t0 === null) t0 = now;
+          const t = now - t0;
+          if (t < dragMs) {
+            const moved = d1 * (t / dragMs) ** 2;
+            el.scrollTo({ top: from + moved, behavior: 'instant' });
+            dot.style.top = `${y - moved}px`;
+          } else {
+            dot.classList.remove('press'); dot.classList.remove('on');
+            const k = Math.min(1, (t - dragMs) / coastMs);
+            el.scrollTo({ top: from + d1 + d2 * (1 - (1 - k) ** 3), behavior: 'instant' });
+            if (k >= 1) return res(true);
+          }
+          requestAnimationFrame(step);
+        };
+        requestAnimationFrame(step);
+      });
+    },
   };
 };
 
@@ -272,16 +392,70 @@ async function centre(locator) {
    a pointer no phone has, and as the gallery scrolled the highlight passed
    from card to card beneath it. A finger leaves nothing behind. */
 let TAPE = null;
-async function tap(page, locator, { settle = 240, act, label = '' } = {}) {
+/* `within: [line, fromWord, toWord]` is for a tap the voice asks for: the
+   stretch of that line the press belongs in. It goes onto the tape with the
+   moment of the press, and assemble.py fails the film if the two disagree. */
+async function tap(page, locator, { settle = 240, act, label = '', within } = {}) {
   const { x, y } = await centre(locator);
   await page.evaluate(([px, py]) => window.__tut.down(px, py), [x, y]);
   await TAPE.rest(settle);
   await page.evaluate(() => window.__tut.press());
-  TAPE.mark(`tap ${label}`.trim());
+  TAPE.mark(`tap ${label}`.trim(), within && { within });
   await TAPE.rest(120);
   if (act) await act(); else await locator.tap({ timeout: 15000 });
   // The document may be a new one by now, in which case there is no dot to lift.
   await page.evaluate(() => window.__tut && window.__tut.up()).catch(() => {});
+}
+
+/* The same, on a spot rather than on a thing — for somewhere that is nothing
+   in particular, like the empty table around a page. */
+const tapAt = (page, x, y, opts = {}) =>
+  tap(page, { boundingBox: async () => ({ x, y, width: 0, height: 0 }) },
+    { ...opts, act: () => page.touchscreen.tap(x, y) });
+
+/* Put a finger on `from`, take it to `to` over `ms` of film, let go.
+
+   The touches are real ones, sent the way the phone's screen would send them,
+   and the editor moves whatever is under them by its own rules; the dot only
+   keeps up. One touch point, eased at both ends: a hand starts and stops, it
+   does not teleport. */
+async function drag(page, from, to, ms, { settle = 240, label = '', within } = {}) {
+  const touch = (type, x, y) => TAPE.cdp.send('Input.dispatchTouchEvent', {
+    type, touchPoints: type === 'touchEnd' ? [] : [{ x, y, id: 1, radiusX: 8, radiusY: 8, force: 1 }] });
+  await page.evaluate(([x, y]) => window.__tut.down(x, y), [from.x, from.y]);
+  await TAPE.rest(settle);
+  await page.evaluate(() => window.__tut.hold());
+  TAPE.mark(`drag ${label}`.trim(), within && { within });
+  await touch('touchStart', from.x, from.y);
+  await TAPE.rest(140);
+  const began = TAPE.film();
+  for (;;) {
+    const k = Math.min(1, (TAPE.film() - began) / ms);
+    const e = k < 0.5 ? 2 * k * k : 1 - ((-2 * k + 2) ** 2) / 2;
+    const x = from.x + (to.x - from.x) * e; const y = from.y + (to.y - from.y) * e;
+    await Promise.all([
+      touch('touchMove', x, y),
+      page.evaluate(([px, py]) => window.__tut.move(px, py), [x, y]),
+    ]);
+    if (k >= 1) break;
+    await sleep(6);
+  }
+  await TAPE.rest(140);
+  await touch('touchEnd');
+  await page.evaluate(() => window.__tut.lift());
+}
+
+/* Thumb down on a list, flick, and the list runs on to `top` — see
+   `__tut.flick` for what is drawn and what is done. Resolves when the list
+   has settled. `ms` is how long the finger is on the glass. */
+async function flick(page, sel, top, ms = 300) {
+  const b = await page.locator(sel).boundingBox();
+  if (!b) throw new Error(`nothing to flick: ${sel}`);
+  const x = b.x + b.width * 0.62; const y = b.y + b.height * 0.72;
+  await page.evaluate(([px, py]) => window.__tut.down(px, py), [x, y]);
+  await TAPE.rest(200);
+  return page.evaluate(([s, px, py, t, r, d]) => window.__tut.flick(s, px, py, t, r, d),
+    [sel, x, y, top, b.height * 0.6, ms]);
 }
 
 async function pulse(page, locator, ms = 1200) {
@@ -362,10 +536,11 @@ const cardHtml = ({ address, typed, headline, sub }) => `<!doctype html>
   });
 </script></body></html>`;
 
-/* ---------- the film ---------- */
+/* ---------- the camera ---------- */
 
 (async () => {
-  if (PHOTOS.length < 8) throw new Error(`only ${PHOTOS.length} photos in ${PHOTO_DIR}`);
+  const stock = { PHOTOS, PHOTO_DIR, EXTRA };
+  if (FILM.needs) FILM.needs(stock);
   fs.rmSync(OUT, { recursive: true, force: true });
   fs.mkdirSync(OUT, { recursive: true });
 
@@ -389,14 +564,10 @@ const cardHtml = ({ address, typed, headline, sub }) => `<!doctype html>
   page.on('pageerror', (e) => problems.push(`pageerror: ${String(e).slice(0, 200)}`));
   page.on('console', (m) => { if (m.type() === 'error') problems.push(`console: ${m.text().slice(0, 200)}`); });
 
-  await page.route('**/__tut/intro', (r) => r.fulfill({ contentType: 'text/html; charset=utf-8', body: cardHtml({
-    address: 'rspixel.uz', typed: false,
-    headline: 'Fotokitobni qanday yaratish mumkin?',
-    sub: 'Suratlaringizdan — qattiq muqovali haqiqiy kitob.' }) }));
-  await page.route('**/__tut/outro', (r) => r.fulfill({ contentType: 'text/html; charset=utf-8', body: cardHtml({
-    address: 'rspixel.uz', typed: true,
-    headline: 'Kitobingizni bugun boshlang',
-    sub: 'Chop etamiz va eshigingizgacha yetkazamiz.' }) }));
+  for (const which of ['intro', 'outro']) {
+    await page.route(`**/__tut/${which}`, (r) => r.fulfill({
+      contentType: 'text/html; charset=utf-8', body: cardHtml(FILM.cards[which]) }));
+  }
 
   const tape = new Tape(await ctx.newCDPSession(page), OUT);
   TAPE = tape;
@@ -413,165 +584,28 @@ const cardHtml = ({ address, typed, headline, sub }) => `<!doctype html>
   };
   const say = (msg) => console.log(`  ${(tape.film() / 1000).toFixed(1).padStart(6)}s  ${msg}`);
 
-  // ---- 1. the address ----
-  await page.goto(`${BASE}/__tut/intro`);
-  await page.waitForFunction(() => document.fonts.status === 'loaded');
-  await tape.start();
-  await sleep(350);
-  tape.clap();
-  let L = await begin('L01', 500);
-  say('1 intro card');
-  await at(L.words.brauzeringizda + 120);
-  // Typed so that the address finishes as the voice finishes saying it.
-  await page.evaluate(([t, ms]) => window.typeAddress(t, ms), ['rspixel.uz', L.words.saytini - L.words.brauzeringizda - 260]);
-  await at(L.words.oching - 60);
-  await tap(page, page.locator('#go'), { label: 'go', act: async () => { await page.goto(`${BASE}/uz/`); } });
-  await page.waitForLoadState('load');
-  await at(L.duration_ms + 250);
+  /* Every film opens on a card and closes on one. The camera starts on the
+     first: whatever a film has to arrange beforehand, it arranges before
+     calling this, and none of it is on the tape. */
+  const openOnCard = async () => {
+    await page.goto(`${BASE}/__tut/intro`);
+    await page.waitForFunction(() => document.fonts.status === 'loaded');
+    await tape.start();
+    await sleep(350);
+    tape.clap();
+  };
+  const closeOnCard = async (id) => {
+    await page.goto(`${BASE}/__tut/outro`);
+    await page.waitForFunction(() => document.fonts.status === 'loaded');
+    const L = await begin(id, 420);
+    say('outro card');
+    await at(L.duration_ms + 1500);
+  };
 
-  // ---- 2. the site ----
-  L = await begin('L02', 520);
-  say('2 landing');
-  scroll(page, null, 330, 900);                       // a glance down the page…
-  await at(L.words.kitob - 80);
-  await pulse(page, page.locator('a.header-cta'), 1050);
-  await at(L.words.bosing - 150);
-  await tap(page, page.locator('a.header-cta'), { label: 'Kitob yaratish' });
-  await page.waitForSelector('.btype:not([disabled])', { timeout: 20000 });
-  await at(L.duration_ms + 200);
-
-  /* Scenes 3 to 5 are the three start screens, and they are recorded slowly
-     and played back at speed — see Tape.slowly for why, and for what that
-     does and does not change. It ends the moment the cover is tapped: what
-     follows is the app making a book, which takes as long as it takes. */
-  await tape.slowly(SLOW, async () => {
-    // ---- 3. what kind of book ----
-    L = await begin('L03', 520);
-    say('3 type');
-    await at(L.words.sayohat - 320);
-    await tap(page, page.locator('.btype[data-btype="travel"]'), { label: 'Sayohat kitobi' });
-    await page.waitForSelector('.tier:not([disabled])', { timeout: 15000 });
-    await at(L.duration_ms + 150);
-
-    // ---- 4. how big ----
-    L = await begin('L04', 420);
-    say('4 size');
-    scroll(page, '.start-body', await scrollTopFor(page, '.start-body', '#tier-grid', 0.52), 800);
-    await at(L.words.eng + 150);
-    await pulse(page, page.locator('.tier[data-tier="16"]'), L.words.degani_end - L.words.eng);
-    await at(L.words.hajmni + 900);
-    await tap(page, page.locator('.tier[data-tier="16"]'), { label: '16 varaq' });
-    await page.waitForSelector('#design-step:not(.hidden)', { timeout: 20000 });
-    await page.waitForFunction(() => document.querySelectorAll('#design-grid img').length > 3);
-    await at(L.duration_ms + 150);
-
-    // ---- 5. the cover ----
-    L = await begin('L05', 480);
-    say('5 cover');
-    // Stop with the button low on the screen and the last covers still above
-    // it — not at the very bottom of the page, which is three cards further on
-    // and about something else.
-    const galleryEnd = await scrollTopFor(page, '.start-body', '#design-skip', 0.74);
-    await at(L.words.tayyor - 500);
-    // Down through the whole gallery while "choose one of the ready designs"…
-    await scroll(page, '.start-body', galleryEnd, L.words.yoki - L.words.tayyor + 700);
-    // …to the button the second half of the sentence is about.
-    await pulse(page, page.locator('#design-skip'), 1250);
-    await at(L.duration_ms + 150);
-    const coverSel = `.design-card[data-design="${COVER}"]`;
-    await scroll(page, '.start-body', await scrollTopFor(page, '.start-body', coverSel, 0.46), 1100);
-    await tape.rest(260);
-    await tap(page, page.locator(coverSel), { settle: 320, label: 'cover' });
-  });
-  await page.waitForSelector('#screen-editor.active', { timeout: 25000 });
-  await page.waitForFunction(() => document.querySelectorAll('#filmstrip .film-item').length > 2);
-  const film = page.locator('#filmstrip .film-item');   // 0 is the cover, n is page n
-  /* The chosen cover gets a moment to be looked at, in silence — and then the
-     book is opened to its first spread before anything is uploaded.
-
-     Two reasons, and the second is not flattering. The good one: when
-     auto-place runs, the viewer is watching empty pages fill rather than a
-     cover that does not change. The other: on a phone the cover view is where
-     the editor's layout is wrong — the page is sized from a fixed guess at
-     how tall the toolbars are (`100dvh - 430px`), the toolbars have outgrown
-     the guess, and the page overlaps the row of tools above it and the page
-     strip below. Spreads are narrow enough not to. So the film spends under a
-     second on the one view that shows it. That is choreography around a bug,
-     not a fix for it; when the editor is fixed this pause can be as long as
-     it likes. */
-  await tape.rest(900);
-  await tap(page, film.nth(2), { settle: 220, label: 'page 2' });
-  await tape.rest(350);
-
-  // ---- 6. photos in ----
-  L = await begin('L06', 450);
-  say('6 upload');
-  await at(L.words.tugmasini - 120);
-  // The tap opens the phone's photo picker, which is the phone's and not ours
-  // to film; the photos are handed over where the picker would hand them.
-  const picker = page.waitForEvent('filechooser');
-  await tap(page, page.locator('#upload-zone'), { label: 'Rasm qoʻshish' });
-  await (await picker).setFiles(PHOTOS);
-  await tape.hurry(Number(process.env.TUT_UPLOAD_SPEED || 2), async () => {
-    await page.waitForFunction((n) => document.getElementById('tray-count').textContent.trim().startsWith(`${n} `),
-      PHOTOS.length, { timeout: 240000 });
-    // …and every one of them finished processing, not merely listed.
-    await page.waitForFunction(() => !document.querySelector('#tray-grid .spin'), undefined, { timeout: 240000 });
-  });
-  say(`   ${PHOTOS.length} photos in the tray`);
-  await at(L.duration_ms + 350);
-
-  // ---- 7. onto the pages ----
-  L = await begin('L07', 350);
-  say('7 auto-place');
-  await at(L.words.avtojoylash + 60);
-  await pulse(page, page.locator('#btn-autofill'), 900);
-  await at(L.words.bosing - 140);
-  await tap(page, page.locator('#btn-autofill'), { label: 'Avto-joylash' });
-  await at(L.duration_ms + 250);
-
-  // ---- 8. through the book ----
-  L = await begin('L08', 300);
-  say('8 pages');
-  await at(120);
-  await tap(page, film.nth(4), { settle: 200 });
-  await at(1250);
-  await tap(page, film.nth(6), { settle: 200 });
-  await at(L.words.maketni - 60);
-  await pulse(page, page.locator('#btn-layout'), 1050);
-  await at(L.words.matn - 60);
-  await pulse(page, page.locator('#btn-add-text'), 800);
-  await at(L.words.stiker - 60);
-  await pulse(page, page.locator('#tab-stickers'), 850);
-  await at(L.duration_ms + 150);
-  await tap(page, film.nth(8), { settle: 200 });
-  await tape.rest(900);
-
-  // ---- 9. look, then order ----
-  L = await begin('L09', 300);
-  say('9 preview');
-  await at(L.words["ko'rish"] - 40);
-  await pulse(page, page.locator('#btn-preview'), 950);
-  await at(L.words.bosing - 140);
-  await tap(page, page.locator('#btn-preview'), { label: 'Koʻrish va buyurtma' });
-  await page.waitForSelector('#screen-preview.active', { timeout: 30000 });
-  await tape.hurry(Number(process.env.TUT_RENDER_SPEED || 3), async () => {
-    await page.waitForFunction(() => document.querySelectorAll('#pv-grid .pv-page img').length > 3,
-      undefined, { timeout: 180000 });
-    await page.waitForFunction(() => [...document.querySelectorAll('#pv-grid .pv-page img')].slice(0, 4)
-      .every((i) => i.complete && i.naturalWidth > 0), undefined, { timeout: 60000 });
-  });
-  await tape.rest(450);
-  // Down the finished pages for as long as the sentence about printing them lasts.
-  await scroll(page, '.pv-body', 1500, Math.max(2600, leftOf(L)));
-  await at(L.duration_ms + 150);
-
-  // ---- 10. the address again ----
-  await page.goto(`${BASE}/__tut/outro`);
-  await page.waitForFunction(() => document.fonts.status === 'loaded');
-  L = await begin('L10', 420);
-  say('10 outro card');
-  await at(L.duration_ms + 1500);
+  console.log(`${NAME} -> ${OUT}`);
+  await FILM.shoot({ ...stock, page, tape, BASE, LINES, COVER, SLOW, sleep,
+    begin, at, leftOf, say, openOnCard, closeOnCard,
+    tap, tapAt, drag, flick, pulse, scroll, scrollTopFor });
 
   await tape.stop(300);
   await browser.close();
