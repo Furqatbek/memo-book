@@ -40,7 +40,7 @@ because they test behaviour that only exists when it is switched on:
 | `designflow`, `designswap` | `ADMIN_TOKEN` — they seed their own cover designs through the admin API |
 | `autoflow` | `AUTO_CONFIRM_ORDERS=true` |
 | `ordersadmin` | `AUTO_CONFIRM_ORDERS=false` |
-| `paycard` | `PAY_CARD_NUMBER`, `PAY_CARD_HOLDER` |
+| `paycard` | `PAY_CARD_NUMBER=8600123456789012`, `PAY_CARD_HOLDER="FURQATBEK TESTOV"` — it compares the card on screen with exactly these |
 | `pricegate` | `PRICES_CONFIRMED=false` |
 
 **`autoflow` and `ordersadmin` need opposite settings** — they test the two
@@ -50,12 +50,12 @@ way:
 ```bash
 # pass 1 — trust-first checkout (what production runs)
 AUTO_CONFIRM_ORDERS=true PAY_CARD_NUMBER=8600123456789012 \
-  PAY_CARD_HOLDER="NAME SURNAME" python scripts/devserver.py
+  PAY_CARD_HOLDER="FURQATBEK TESTOV" python scripts/devserver.py
 cd browser-tests && node run.js
 
 # pass 2 — orders that wait for the operator to confirm the transfer
 AUTO_CONFIRM_ORDERS=false PAY_CARD_NUMBER=8600123456789012 \
-  PAY_CARD_HOLDER="NAME SURNAME" python scripts/devserver.py
+  PAY_CARD_HOLDER="FURQATBEK TESTOV" python scripts/devserver.py
 cd browser-tests && node run.js ordersadmin
 ```
 
