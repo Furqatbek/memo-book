@@ -244,7 +244,7 @@ function handleGone() {
 async function refetchBook() {
   const b = await api.getBook(S.creds);
   S.book = b;
-  S.photos = b.photos || [];
+  adoptPhotos(b.photos || []);
   S.dirty = false;
   S.locked = b.status !== 'draft';
   await loadCoverDesign();
@@ -363,6 +363,62 @@ async function doRefreshSignedUrls() {
   // The preview grid is drawn straight from a poll response rather than
   // from stored state, so re-polling IS its refresh.
   if ($('screen-preview').classList.contains('active')) pollPreview();
+}
+
+/* ---------- …and signed URLs that have NOT gone stale ----------
+
+   The other half of the same fact. The server signs every address afresh
+   each time it is asked for the photo list, so two answers a second apart
+   name the same thumbnail by two different URLs — and to a browser a
+   different URL is a different file. It has no way to know better.
+
+   The list is asked for every second and a half while anything is
+   uploading, and the tray, the page strip and the open pages are redrawn
+   whenever a photo changes state. Taken at its word, each redraw sent the
+   browser back for every picture it was already showing — every thumbnail
+   and both open pages, once for each poll in which a photo had changed. On
+   a phone connection, where photos arrive one at a time, that is as many
+   rounds as there are photos, paid for in the customer's data, with the
+   whole screen blinking white and filling in again each time.
+   (`photoFingerprint` kept it down to once per change. This is what makes
+   a change cost nothing.)
+
+   So a photo keeps the address it is already being shown from for as long
+   as the new one points at the same stored file. Compared by FILE, not by
+   photo: if the server ever stores a different rendition under a different
+   key, that is a different picture and its new address is taken.
+
+   The addresses kept here do expire, a day after they were signed. That is
+   the half above: the first image to fail asks for fresh ones, and
+   `doRefreshSignedUrls` writes those straight onto the photos without
+   coming through here — which is right, because by then the old address is
+   the thing that is broken. */
+
+/* The stored file a signed address points at: the address without its
+   signature. */
+function storedFile(url) {
+  try {
+    const u = new URL(url, location.href);
+    return u.origin + u.pathname;
+  } catch {
+    return url;
+  }
+}
+
+/* Replace `S.photos` with the server's list. Every place that takes a photo
+   list from the server takes it through here. */
+function adoptPhotos(fresh) {
+  const held = new Map(S.photos.map((p) => [p.photo_id, p]));
+  for (const photo of fresh) {
+    const was = held.get(photo.photo_id);
+    if (!was) continue;
+    for (const key of ['thumb_url', 'display_url']) {
+      if (was[key] && photo[key] && storedFile(was[key]) === storedFile(photo[key])) {
+        photo[key] = was[key];
+      }
+    }
+  }
+  S.photos = fresh;
 }
 
 /* ---------- start screen ---------- */
@@ -1008,7 +1064,7 @@ async function deletePhotoIds(ids, btn) {
   }));
   try {
     const r = await api.listPhotos(S.creds);
-    S.photos = r.photos;
+    adoptPhotos(r.photos);
   } catch (e) { /* keep local view; poll will catch up */ }
   const remaining = new Set(S.photos.map((p) => p.photo_id));
   let touched = false;
@@ -1066,7 +1122,7 @@ async function pollPhotos() {
   const before = photoFingerprint();
   try {
     const r = await api.listPhotos(S.creds);
-    S.photos = r.photos;
+    adoptPhotos(r.photos);
   } catch (e) { /* transient; next poll retries */ }
   const now = Date.now();
   for (const p of S.photos) {
@@ -1079,8 +1135,9 @@ async function pollPhotos() {
       S.pendingSince.set(p.photo_id, Number.isFinite(started) ? started : now);
     }
   }
-  // Re-render only on real change — rebuilding the tray refetches every
-  // thumbnail (fresh presigned URLs), which reads as flicker.
+  // Re-render only on real change. (It used to cost a re-fetch of every
+  // thumbnail as well, when each list brought fresh addresses with it —
+  // see `adoptPhotos`. Rebuilding the tray is still not free.)
   if (photoFingerprint() !== before) {
     S.pollIdle = 0;
     if ($('screen-editor').classList.contains('active')) {

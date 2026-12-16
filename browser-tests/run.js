@@ -59,6 +59,10 @@ const NEEDS = {
     + 'sets both; it drives the console and the bot webhook against it)',
   urlrefresh: 'nothing — but it intercepts every request to fake expired '
     + 'signed URLs, so it is slow and best not run alongside others',
+  urlkeep: 'nothing — it reads the browser\'s own network log instead of '
+    + 'intercepting requests (interception switches the cache off, and then '
+    + 'everything is fetched every time), and counts which pictures really '
+    + 'crossed the network a second time when more photos arrived',
   receipt: 'ADMIN_TOKEN=dev-admin (it checks the operator gets a link to '
     + 'open, not just that the customer was thanked)',
   swatchpop: 'nothing — and it needs no photos either, so it is the fastest '

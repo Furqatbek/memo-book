@@ -3185,3 +3185,55 @@ will not. The first version scrolled the clipped sheet's own hidden scroll
 area, found the submit button in the viewport and pronounced it fine. It now
 puts back any scrolling that happened in a box the user cannot scroll, and
 measures what is left.
+
+**A picture the editor is already showing keeps the address it was first
+given.** A98 says the editor "asks for those URLs exactly once, when the
+book loads, and never asks again". That was the intention and it was not
+what happened: the photo list is polled every second and a half while
+anything is uploading, the server signs every address afresh on every call
+(`serialize_photo`), and the editor replaced its whole list with each
+answer. A new signature is a new URL, and to a browser a new URL is a new
+file. So every redraw during an upload fetched every thumbnail in the tray,
+every thumbnail in the page strip and both open pages again — and the
+screen went white while it did.
+
+It was found by filming it. The tutorial about the editor adds one photo to
+a finished book, and when that photo finished processing the whole book
+blinked, for a quarter of a second, against a server on the same machine.
+Over a phone connection, where photos arrive one at a time, it is as many
+rounds as there are photos.
+
+`adoptPhotos` is now the one way a photo list from the server reaches
+`S.photos` — the book load, the poll, the reload after a delete — and it
+keeps the address a photo already has whenever the new one points at the
+same stored object: origin and path equal, signature ignored. By object and
+not by photo id, so a rendition stored under a different key would still be
+taken.
+
+That is safe only because an object is written once. The keys are
+`books/<book>/display|thumb/<photo>.jpg`, set on the photo after the bytes
+are stored and never written again. **Anything that ever re-renders a photo
+in place — a rotate, a re-process — must store the result under a new key,**
+or the editor will go on showing the old picture out of the browser's cache
+with no error anywhere.
+
+What it leans on is A99. A kept address ages out a day after it was signed,
+where before any upload happened to renew every one of them; the first
+image to fail asks for fresh ones, and `doRefreshSignedUrls` writes those
+straight onto the photos without going through `adoptPhotos` —
+deliberately, since by then the kept address is the thing that is broken.
+`checks/urlrefresh.js` passes with both in place.
+
+`checks/urlkeep.js` holds it, and counts what crossed the network rather
+than requests: a picture redrawn from memory still reports a request, so
+the check reads the browser's own network log and keeps the loads that were
+not answered from a cache. It cannot watch with `page.route` — turning
+interception on turns the cache off, everything is fetched every time, and
+the check would fail the same way with the fix and without it. Without the
+fix: 6 re-fetches of 6 files when two more photos arrived. With it: 8 files
+in the whole session, once each.
+
+**Not done:** the server still signs afresh on every call. Signing to a
+rounded expiry would make the addresses stable at the source, for every
+client, and would also give every address a shared moment at which it
+changes. The rule in the editor has no such edge.
