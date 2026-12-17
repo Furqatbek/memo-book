@@ -103,7 +103,11 @@ const TRIM_W = 148;
   console.log('   exactly one trim width apart, sharing a spread id: true');
 
   // 6. cropping one half moves the other — they are one object
-  await page.locator('#sel-toolbar button[title]').nth(1).click();   // zoom in
+  // By name. It used to be "the second button with a title", which stopped
+  // being the zoom the day the toolbar grew another titled button in front
+  // (the tick that lets go of a selection on a phone, A108) — and then
+  // pressed "Zoom out", which is disabled at no zoom, for thirty seconds.
+  await page.locator('#sel-toolbar button[title="Zoom in"]').click();
   await saved();
   book = await load();
   const l2 = book.layout.pages[1].placements[0];

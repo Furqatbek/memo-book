@@ -44,6 +44,23 @@ const NEEDS = {
     + 'e2e drives the whole flow at 1360x850 and only visits a phone '
     + 'viewport as far as the EDITOR, which is why a checkout with its '
     + 'submit button clipped off shipped',
+  pagefit: 'nothing — it holds the editor at nine phone sizes and four laptop '
+    + 'ones, in all five languages, and measures that the page lies inside '
+    + 'its area with every control reachable. Nothing else in the suite '
+    + 'looks at the editor on a screen under 1360px wide for longer than one '
+    + 'tap, which is how a page drawn across its own tools shipped',
+  uploadshow: 'nothing — it holds back the first step of an upload itself, so '
+    + 'that a card which lasts a tenth of a second on a local server stays '
+    + 'long enough to be measured, and the last step, so that the photo list '
+    + 'is asked for while a photo is still on its way. Its phone keeps '
+    + 'Tashkent time: the customers do, and a photo on its way was shown as '
+    + '"Failed" in every time zone east of the server',
+  phonetext: 'nothing — it saves the book from "somewhere else" itself to get '
+    + 'a save refused mid-word, and every tap in its phone half is a touch, '
+    + 'not a mouse click: the two faults it was extended for (words typed '
+    + 'after an autosave being dropped, a double tap opening the typing '
+    + 'field and shutting it) are invisible to a check that types without '
+    + 'pausing and taps with a mouse',
   pricegate: 'PRICES_CONFIRMED=false (the dev server sets it true)',
   admincheck: 'ADMIN_TOKEN=dev-admin (the dev server sets this by default)',
   reviewsadmin: 'ADMIN_TOKEN=dev-admin — it serves its own review rows through a route intercept, because reaching a real one needs an order walked to delivered plus seven days, and a fixture review living in the repository is an invented review (CR-003-9)',

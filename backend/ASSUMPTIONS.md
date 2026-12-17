@@ -3237,3 +3237,272 @@ in the whole session, once each.
 rounded expiry would make the addresses stable at the source, for every
 client, and would also give every address a shared moment at which it
 changes. The rule in the editor has no such edge.
+
+**A108 — the page is measured, not guessed.** Reported from a phone, after
+the second tutorial film had to be choreographed around it: on the cover and
+on single pages the page lay across the row of tools above it and the page
+strip below.
+
+The editor sized the page from a guess — "the window is this tall, and
+everything that is not the page takes about 250px (430px on a phone)". What
+is not the page depends on the language, on whether a banner is showing, on
+how many rows the top bar wrapped into and on whether a photo is selected.
+On a 375x667 phone the top bar alone took 163px in four rows; the page had
+137px to live in and was drawn 252px tall, and a tap on "+ Text" landed on
+the photograph. It was not only phones. On a 1366x768 laptop, selecting a
+photo wrapped the tools onto a second row and the page covered most of that
+row; at 1280px in Russian the top bar ran off the right-hand edge and took
+"Preview & order" with it.
+
+`checks/pagefit.js` was written first and run against the editor as it was:
+nine phone sizes and four laptop ones, five languages, the cover, a single
+page, a spread and the back, each with and without a photo selected. **1,122
+of its measurements failed** — 246 pages larger than their area, 149 tools
+with something lying on them, 130 selections that moved the page, 95 order
+buttons not wholly on screen, 63 "remove" buttons scrolled out of sight.
+
+What changed:
+
+- **The page.** `fitPage()` measures the space the page actually has and
+  sets its width from that, and again whenever the space changes (a
+  ResizeObserver, held back while a finger is dragging). Text is sized from
+  the same measurement in CSS (`calc(var(--mm) * …)`), so it cannot be drawn
+  from last frame's page: going from the cover to a spread used to leave
+  text at nearly twice its size until something else caused a redraw.
+- **The tool row** is one row of one height, whatever is selected. Where the
+  page's tools and the selection's tools do not fit side by side, the
+  selection's take the row, with a tick to hand it back and the one
+  destructive button pinned at the far end, always on screen.
+- **The top bar** is one row where one row holds it; otherwise it tightens
+  (closer together, no brand name); otherwise it is two rows — back, home,
+  the save indicator and the order button on top, everything else on a row
+  that scrolls sideways and fades at whichever end has more. Two rows is 81px
+  on every upright phone in every language; four rows were 163px on a 375px
+  one.
+
+  What is in that second row, in order: the language, the Telegram reminder
+  while it is on offer, auto-place, the page count, then the rest. The first
+  two are there because two checks written long before this one said so.
+  The language was put last at first ("it is chosen once"), 828px along a
+  390px screen, and `checks/editorlang.js` failed: the person who needs it
+  is the one who cannot read the label on anything else in the row. Putting
+  it first pushed "Remind me in Telegram" off the screen instead, and
+  `checks/tgremind.js` failed: that button is how an unfinished book is got
+  back, and the person it is for is about to close the tab. There is not
+  room for both and auto-place on a phone at a select's natural width — a
+  `<select>` is as wide as its longest option, so "English" was 131px wide
+  on account of "Qaraqalpaqsha". The picker is now as wide as the language
+  it shows (80–102px; the one longer name is cut short with dots). Both are
+  wholly on screen from 320px up in every language, and `pagefit` now holds
+  that at every size rather than at the one size each older check looks at.
+  Auto-place comes next. While the reminder is on offer it is whole from
+  360px in English, 390px in both Uzbeks, 412px in Karakalpak and 430px in
+  Russian, and part-shown and fading on anything narrower — a swipe row has
+  to end somewhere. (Without the reminder it is whole everywhere.)
+
+  The row stays where it has been swiped to. The bar is fitted again after
+  things that have nothing to do with it — a photo deleted, the page count
+  changed from this very row — and fitting takes the row apart for a moment.
+  Chromium hands it back in place; the editor now puts it back itself rather
+  than find out on someone's phone which browsers do not.
+- **On a phone** the tray is a fixed share of the screen, so switching
+  between photos and stickers no longer resizes the page, and it folds down
+  to its row of tabs to give the page the rest. Anything that needs the tray
+  opens it again.
+
+With the tray open the page now gets 247px of a 375x667 screen (it had 137
+and overflowed them), 438px of a 430x932 one, 165px of a 375x553 one — an
+iPhone SE inside Safari, the tightest real screen in the list, where folding
+the tray gives the page 269px. All 13 sizes pass in all five languages.
+
+Three things were decided against. Container-query units would have sized
+the page in CSS alone, and need Safari 16, which an iPhone that stopped at
+iOS 15 — the 6s, the 7, the first SE — cannot have. `orientation` media
+queries flip when an in-app browser
+shrinks the window for the keyboard, which turns a portrait phone into a
+"landscape" one mid-word. And `dvh` is used only after a `vh` line that
+older browsers can read.
+
+**A check that passed while the screen showed a third of the editor.** The
+first two-row top bar was a grid whose last column was
+`minmax(max-content, 1fr)`. The second row spans every column, so its whole
+unscrolled width became that column's minimum, and a 320px phone laid the
+editor out 761px wide. The check said "no sideways scroll": it compared the
+page's width with `innerWidth`, and on a phone `innerWidth` grows to match a
+page that is too wide — that is how a phone shows one. It now compares with
+the size it asked the browser for, and was then run against the faulty grid
+to see it fail (it does, three ways). Worth knowing before writing another
+phone check: nothing read from inside the page can be trusted to say how big
+the screen is.
+
+**Two older checks were tied to how the page used to be built**, and said so
+by failing. `bookcfg` read a title's size back out of its style attribute
+and parsed it as px; it now holds a formula, so the check measures the size
+as drawn — before and after the size control, against what that many points
+come to on a page that wide, which is more than "is a positive number" ever
+showed. `foldcheck` pressed "the second button with a title" to zoom in; the
+tick is now the first such button, so it pressed "Zoom out", which is
+disabled at no zoom, for thirty seconds. It asks for the button by name.
+
+**Not done.** A spread on an upright phone is two pages side by side, so
+each is at most half the screen wide whatever else is on it; showing one
+page at a time there is a different editor, not a fix to this one.
+
+**A109 — a photo you add shows up where you can see it.** The server lists
+a book's photos in the order they arrived, so a new one belongs at the end
+of the tray. Its upload card was drawn at the start. On a phone the tray
+shows a row or two: a card appeared at the top, said "Processing…", vanished
+— and the photo was three rows below the edge of the tray, with nothing on
+the screen changed. It looked exactly like an upload that had not worked.
+The editor film went and found it with a finger drawn on the tray.
+
+The card is now drawn where its photo will be, and starting an upload
+scrolls the tray — the tray and nothing else — down to it. Once: someone who
+scrolls back up to pick a photo while the rest upload is not dragged down
+again. A card that is already at least half in view is left alone: on a
+375x667 phone the first photos of a new book arrive 81% in view, and moving
+them up would scroll away the button they were added with. (On a 320x480
+one the tray's window is about 90px, the first card is under half in view,
+and the tray does scroll — the photos arriving are worth more than the
+button, which is one swipe back up.) `checks/uploadshow.js` holds all of it
+on a phone and a laptop; against the old behaviour it fails 12 ways, and it
+fails again if the tray never scrolls or always does.
+
+**A110 — words on a page: typed where they can be read, and one line.** Two
+faults in the same text box.
+
+*On a phone it could not be read while it was typed.* The page is drawn at
+the size it prints — that is what makes it a preview — so 14pt on a page
+shown 176px wide is 5.6px type, in near-black, at the foot of the page: the
+dark half of the photograph, and under the keyboard. On a small
+screen the words are now typed in a field of their own at the top of the
+page's area, at 16px, and the page shows them arriving at their true size.
+Above the keyboard by construction, not by asking the browser where the
+keyboard is. Laid over the page and not given a row, so opening it does not
+resize the page. 16px exactly because below that iOS zooms the page when a
+field takes focus and does not zoom back. A wide window types on the page as
+before.
+
+New text is white where it lands on a photograph and dark (or light) by the
+page colour elsewhere — the rule the cover title already followed. A photo
+set to "fit" leaves bands of bare page inside its slot, so the test is
+against the rectangle the photo is drawn in, not the slot: white ink in a
+band would be white on white. (`phonetext` sets a photo to fit and types in
+the band and on the picture; with the slot rule put back it fails on the
+band.) A place whose photo has gone — a draft from before A80 — is bare page
+too; that one was tried by hand, by giving the editor such a book, and has
+no check of its own. **The print size did not change.** The text is
+as small on the phone as it was, because it is as small as it will be on the
+page.
+
+*Enter put a line break in it, and nothing downstream can draw one.* Found
+while reading the renderers for the above, then reproduced in a browser:
+type a word, Enter, another word, open the preview — "Preview failed — try
+again". Pillow refuses to measure multi-line text, a new box is centred, and
+centring measures. Nothing told the customer why, and there is no ordering a
+book without a preview. The print file would not have failed; it would have
+drawn one line with an empty box where the break was.
+
+Text in a book is one line: `drawString`, once, from one point, in every
+renderer. So a line break is a space — `app.domain.textline.one_line` — when
+a layout is saved, so the stored document says what will be printed, and
+again as each renderer draws, because layouts saved before this are still in
+the database. In the editor Enter means what it means in any one-line field:
+done. A pasted break becomes a space. `tests/render/test_one_line_text.py`
+compares the drawn result with the one-line original byte for byte (preview)
+and pixel for pixel (print): 14 of its tests fail on the renderers as they
+were. `checks/phonetext.js` covers the typing, on a phone and a laptop, and
+ends by opening the preview.
+
+**The first version of the field lost words, and passed its own check.**
+Reading the diff before committing it:
+
+- *It kept hold of the text box it opened on.* The book saves itself 0.7s
+  after the last keystroke and takes the server's copy of the layout in
+  exchange for its own — unless the caret is somewhere on the page, and the
+  field was not "on the page". So after the first pause the field was typing
+  into a box that was no longer in the book: type "Samarqand,", wait a
+  second, type " 2024" — the field said "Samarqand, 2024", the page said it
+  for one second, and the book said "Samarqand,". The field now counts as
+  the caret being on the page, and it holds the box's page and id and finds
+  the box again on every keystroke rather than keeping it. When typing ends,
+  what is in the field is put into the book once more, which is what saves
+  the words if a save was refused in between because the book had changed
+  somewhere else.
+- *Double-tapping the page to type opened the field and shut it in the same
+  tap.* A finger's tap is followed by a mouse press the browser makes up for
+  pages that only know mice, and a mouse press on something that cannot take
+  the caret takes it away. The press belonging to the tap that opened the
+  field is now told to leave the caret alone — recognised by order (after
+  the field opened, before the next press begins), not by a timer.
+
+Neither showed in `checks/phonetext.js` because it typed without pausing and
+"tapped" with a mouse click. It now types in two halves around a save, has
+the book changed from elsewhere mid-word (twice), double-taps the middle and
+the edge of a page, and does all of it with touch events. Each of the four
+safeguards was then taken out in turn and the check run: it fails every
+time, on the assertion written for that safeguard.
+
+**Not checked, because it cannot be from here:** a real phone's keyboard.
+The field takes the focus inside the tap, as the text on the page always
+did, and sits in the top third of the screen; whether iOS raises its
+keyboard for a focus taken as the finger lifts (the double tap) rather than
+on a click ("+ Text", or a tap on existing text) is something only a phone
+can say. If it does not, the box is there and selected and one tap on it
+opens the field.
+
+**Not done, and it is a decision rather than a bug.** The editor still wraps
+a long line inside its box, and print still draws it as one line running
+past the box at both ends. The preview is drawn by the print code, so the
+customer does see the truth before paying — but the editor and the preview
+disagree, and a one-line field invites long lines. Either the editor stops
+wrapping, or the renderers learn to wrap exactly where a browser does. The
+first is small and makes paragraphs impossible; the second is probably what
+people expect of a text box and is much harder to get identical. Left for
+whoever owns the product to choose.
+
+**A111 — a time the server sends says which zone it is in.** Seen on the
+first re-shoot of the tutorial film after A109: for a second, one tile in
+the tray wore a red "Xatolik" (Failed) badge while its photo was still
+arriving, then turned into the photo.
+
+The editor calls a photo stalled when it has been pending or processing for
+three minutes, counted from the server's `uploaded_at` — so that one which
+stalled before the page was opened is flagged at once. PostgreSQL hands that
+column back with its zone and the API sends "…Z". SQLite — the dev server,
+the tests, the server the films are shot on — hands it back without, the API
+sent "2026-12-17T08:51:58", and a browser reads a time without a zone as its
+own local time. The film's browser keeps Tashkent time, five hours ahead of
+UTC: every photo the editor caught on its way had "been stuck for five
+hours". (West of Greenwich the same photo was uploaded in the future, and
+nothing could ever be called stalled.)
+
+Production is PostgreSQL, and by reading the code it was not doing this: the
+column is `timestamptz` in the model and in the migration, and API.md has
+always shown a Z. That is read, not tested against production. What was
+wrong is that the dev server and production disagreed about the API, in a
+way that only shows in a browser that is not on UTC — and every browser in
+the check suite was. It had been so since the stall rule was written, and it
+was out of sight: the tile for a photo on its way sits after the photos
+already there, which on a phone was below the edge of the tray until A109
+put new photos where they can be seen.
+
+`serialize_photo` now gives UTC back to a time that has lost it (`taken_at`
+as well), as half a dozen places in the backend already did for the columns
+they read themselves. `tests/api/test_photos.py::TestTimesSayTheyAreUtc`: three tests,
+all failing on the serializer as it was. `checks/uploadshow.js` now runs its
+phone in Tashkent time, holds an upload at its last step so that the photo
+list is asked for while the photo is still pending, and reads the tile: a
+spinner. Against the server as it was: `a red badge: "Failed"`.
+
+**Not done.** Other columns still leave the dev server without a zone. The
+one the editor shows is the time a payment receipt was uploaded, which on a
+dev server reads five hours early in Tashkent: display only, and production
+sends its zone. Fixing all of them at once belongs in how the SQLite engine
+reads a time, not in each serializer.
+
+And one thing this made plain without causing it: while a photo uploads, the
+tray holds two tiles for it — the editor's own upload card, and the server's
+pending row, which the photo list includes from the moment the upload is
+given an address. On a fast connection that is a blink. On a slow one it is
+up to three extra spinners at a time. One tile each would be better.

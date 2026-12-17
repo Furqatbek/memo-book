@@ -3,7 +3,7 @@
    trim 148x210mm, bleed 3mm (canvas 154x216), safe margin 5mm inside trim.
    Coordinates are millimetres with the origin at the trim top-left. */
 import * as api from './api.js?v=20261216a';
-import { LANG_NAMES, applyStatic, fmtAmount, has, initLang, lang, setLang, t } from './i18n.js?v=20261216a';
+import { LANG_NAMES, applyStatic, fmtAmount, has, initLang, lang, setLang, t } from './i18n.js?v=20261217a';
 import { STICKER_CATEGORIES, STICKERS } from './stickers.js?v=20260826';
 import { DEFAULT_LAYOUT, LAYOUTS } from './layouts.js?v=20260826';
 import { COVER_TEMPLATES, COVER_TEMPLATE_IDS, DEFAULT_COVER_TEMPLATE, FULL_COVER_RECT }
@@ -652,6 +652,9 @@ function enterEditor() {
   showScreen('editor');
   $('tier-select').value = String(S.book.page_count);
   renderAll();
+  // Once more now that everything is drawn: the first fit ran while the
+  // tray and the banners were still being filled in.
+  fitChrome();
   schedulePhotoPoll();
   refreshTelegramOffer();
   // Not awaited: the countdown is worth having and is never worth making
@@ -770,6 +773,10 @@ document.addEventListener('visibilitychange', () => {
 });
 
 function renderAll() {
+  // Before anything measures the page's room: the language may have changed,
+  // and with it whether the top bar fits in one row.
+  fitBar();
+  setTrayOpen(trayOpen());    // its label, in the language now in use
   applyLocked();
   // Which links are live, so the off-switches follow the book rather than
   // only appearing in the tab that happened to mint one.
@@ -907,6 +914,10 @@ function renderCampaign() {
 
 /* ---------- tray ---------- */
 
+/* An upload's card as last drawn — the tray is redrawn whole each time, so
+   this is how startUploads() finds the one to scroll to. */
+const jobCards = new WeakMap();
+
 function renderTray() {
   updateEligibility();
   $('tray-count').textContent = t('tray.count', { ready: usableCount() });
@@ -930,28 +941,6 @@ function renderTray() {
   // was deleted it stepped back out: a spinner saying "Processing…" where
   // the picture had been, with no × on it, until the next reload.
   S.uploads = S.uploads.filter((job) => !(job.photo_id && known.has(job.photo_id)));
-
-  for (const job of S.uploads) {
-    const card = h('div', { class: `ph-card job ${job.status}` });
-    if (job.status === 'failed') {
-      card.append(h('span', { class: 'badge err' }, t('tray.failed')));
-      // Why, not just that. A red card saying nothing is how somebody with
-      // a .dng ends up asking whether the site is broken (A103).
-      if (job.why) card.append(h('span', { class: 'ph-why' }, t(`upload.why.${job.why}`)));
-      card.append(h('button', {
-        class: 'ph-del', 'aria-label': t('tool.remove'),
-        onclick: (e) => {
-          e.stopPropagation();
-          S.uploads = S.uploads.filter((j) => j !== job);
-          renderTray();
-        },
-      }, cross()));
-    } else {
-      card.append(h('span', { class: 'spin' }), h('span', { class: 'badge' }, t('tray.processing')));
-    }
-    card.append(h('span', { class: 'ph-name' }, job.name));
-    grid.append(card);
-  }
 
   for (const p of S.photos) {
     const card = h('div', {
@@ -1020,6 +1009,35 @@ function renderTray() {
         onclick: (e) => { e.stopPropagation(); removePhoto(p); },
       }, cross()));
     }
+    grid.append(card);
+  }
+
+  // Uploads in progress, AFTER the photos: the server lists photos in the
+  // order they arrived, so the end of the tray is where each of these is
+  // about to turn into its photo. They used to be drawn first, so a card
+  // appeared at the top, vanished, and the photo turned up at the bottom —
+  // on a phone, below the edge of the tray, where a new photo looked like
+  // one that had not arrived. startUploads() scrolls the tray down to them.
+  for (const job of S.uploads) {
+    const card = h('div', { class: `ph-card job ${job.status}` });
+    if (job.status === 'failed') {
+      card.append(h('span', { class: 'badge err' }, t('tray.failed')));
+      // Why, not just that. A red card saying nothing is how somebody with
+      // a .dng ends up asking whether the site is broken (A103).
+      if (job.why) card.append(h('span', { class: 'ph-why' }, t(`upload.why.${job.why}`)));
+      card.append(h('button', {
+        class: 'ph-del', 'aria-label': t('tool.remove'),
+        onclick: (e) => {
+          e.stopPropagation();
+          S.uploads = S.uploads.filter((j) => j !== job);
+          renderTray();
+        },
+      }, cross()));
+    } else {
+      card.append(h('span', { class: 'spin' }), h('span', { class: 'badge' }, t('tray.processing')));
+    }
+    card.append(h('span', { class: 'ph-name' }, job.name));
+    jobCards.set(job, card);
     grid.append(card);
   }
 }
@@ -1160,7 +1178,12 @@ function startUploads(files) {
   if (S.locked || !files || !files.length) return;
   const jobs = makeJobs([...files]);
   S.uploads.push(...jobs);
+  setTrayTab('photos');       // the cards about to appear are in it
   renderTray();
+  // Once, now. Not on every redraw while they upload: someone who scrolls
+  // back up to pick a photo must not be dragged down again.
+  const first = jobCards.get(jobs[0]);
+  if (first) revealInPane($('tray-photos'), first);
   runJobs(jobs, S.creds, () => { renderTray(); schedulePhotoPoll(); })
     .then(() => schedulePhotoPoll());
   schedulePhotoPoll();
@@ -1348,6 +1371,224 @@ function canvasScale() {   // px per mm
   return $('page-canvas').clientWidth / CANVAS_W;
 }
 
+/* ---------- fitting the editor to the window ---------- */
+
+/* How wide the page is drawn: as wide as the room between the tool row and
+   the page strip allows — MEASURED.
+
+   It used to be a guess written in the stylesheet: the window's height less
+   250px for everything that is not the page (430px on a phone). The real
+   figure is not a constant. It depends on the language, on whether a banner
+   is up, on how the top bar wrapped and on what is selected; on a 375px
+   phone it was past 500. Wherever the guess fell short the page was drawn
+   bigger than its area and lay on top of the tools above it and the page
+   strip below — on that phone, a tap on "+ Text" landed on the photograph.
+
+   So the area is measured and the page is told its width, as `--page-w` on
+   the area itself. Nothing about the area depends on the page (it is a flex
+   item with a zero basis and no minimum), so this cannot chase its own
+   tail.
+
+   `--mm` goes with it: one millimetre of page, in px. Photos, stickers and
+   guides are placed in percentages of the page and need no telling; type is
+   the one thing sized in absolute units, and `ptSize()` writes it in terms
+   of `--mm` — so when the page changes width the type follows in the same
+   layout pass, with nothing redrawn and nothing left behind at the old
+   size. (It used to be px worked out from a measurement taken while the
+   page was drawn — before the facing page was added and the page halved —
+   and stayed nearly twice too big until something else redrew it.) */
+let fittedPageW = 0;
+
+function fitPage() {
+  const wrap = $('canvas-wrap');
+  const box = wrap.getBoundingClientRect();
+  const cs = getComputedStyle(wrap);
+  const w = box.width - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+  const hgt = box.height - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+  if (!(w > 0 && hgt > 0)) return;          // the editor is not on screen
+  const across = wrap.classList.contains('spread') ? 2 : 1;
+  // Whole px: a page 181.4px wide would put every guide on a blurred edge.
+  const pageW = Math.max(1, Math.floor(Math.min(w / across, (hgt * CANVAS_W) / CANVAS_H)));
+  if (pageW === fittedPageW) return;
+  fittedPageW = pageW;
+  wrap.style.setProperty('--page-w', `${pageW}px`);
+  wrap.style.setProperty('--mm', `${pageW / CANVAS_W}px`);
+}
+
+/* Type on the page, in the page's own millimetres (see `fitPage`). */
+const ptSize = (pt) => `calc(var(--mm) * ${Math.round(pt * PT_MM * 1e4) / 1e4})`;
+
+/* The top bar: one row where one row holds it, two where it does not.
+
+   On a phone it never does, and it used to wrap into as many rows as it
+   took — four, 163px of a 667px screen, before the page got anything. On a
+   laptop it did not wrap at all: it scrolled sideways, so in Russian at
+   1280px "Preview & order" hung off the right-hand edge, the one button
+   that must never be half-visible.
+
+   Measured rather than switched at a width, because whether it fits depends
+   on the language and on which buttons this book has. The save indicator is
+   left out of the sum on purpose (it has a fixed minimum and gives way
+   first): otherwise "Saving…" turning into "Saved" could flip the bar
+   between one row and two at exactly the wrong width, and the page would
+   jump every time the book was saved. */
+function fitBar() {
+  const bar = document.querySelector('.ed-bar');
+  if (!bar.getClientRects().length) return;
+  const lang = $('ed-lang-select');
+  const more = bar.querySelector('.ed-more');
+  const swipedTo = more.scrollLeft;
+  lang.style.width = '';                   // its own width while this decides
+  bar.classList.remove('tight', 'rows2');
+  const tooMuch = () => bar.scrollWidth > bar.clientWidth + 1;
+  if (tooMuch()) {
+    bar.classList.add('tight');            // closer together, no brand name
+    if (tooMuch()) {
+      bar.classList.remove('tight');       // two rows have room for both
+      bar.classList.add('rows2');
+      fitLangSelect(lang);
+    }
+  }
+  // Deciding takes the second row apart for a moment, and this runs after
+  // things that have nothing to do with the bar (a photo deleted, the page
+  // count changed from this very row). Chromium hands the row back where it
+  // had been swiped to; nothing promises that every browser does.
+  if (more.scrollLeft !== swipedTo) more.scrollLeft = swipedTo;
+  hintScroll(more);
+}
+
+/* On the two-row bar the language picker is as wide as the language it is
+   showing. Left alone a <select> is as wide as its LONGEST option, so the
+   one saying "English" was 131px wide on account of "Qaraqalpaqsha" — and in
+   a row that has to keep the language and the Telegram reminder on a phone's
+   screen, those 50px are whether auto-place is on it too or a swipe away.
+
+   Measured with a one-option copy of itself, put where the real one is so
+   that the same rules style it: nothing else knows how wide this browser
+   draws a select and its arrow. (The stylesheet caps the result; see
+   .rows2 #ed-lang-select.) */
+function fitLangSelect(sel) {
+  const chosen = sel.options[sel.selectedIndex];
+  if (!chosen) return;
+  const one = document.createElement('select');
+  one.className = sel.className;
+  one.tabIndex = -1;
+  one.setAttribute('aria-hidden', 'true');
+  one.style.cssText = 'position:absolute;visibility:hidden;pointer-events:none';
+  one.append(new Option(chosen.text));
+  sel.after(one);
+  const w = one.getBoundingClientRect().width;
+  one.remove();
+  if (w > 0) sel.style.width = `${Math.ceil(w)}px`;
+}
+
+/* The tool row is ONE row, always, and always the same height.
+
+   It used to wrap. Select a photo and its tools arrived as a second row —
+   a third in Russian — and every row came out of the page's room. With the
+   page sized by guess it simply covered them; with the page fitted to its
+   room it would shrink instead, and it would do so the moment a drag began
+   (dragging selects), pulling the photo out from under the finger. A row
+   whose height never changes makes the question go away.
+
+   So when the page's tools and the selection's tools do not both fit:
+   first the colour buttons lose their labels (.tight); if that is not
+   enough, the selection's tools take the row (.ctx) with a tick to hand it
+   back, and the row scrolls sideways if even they are too many. On a wide
+   window nothing changes — both sets sit side by side as they always did. */
+function fitTools() {
+  const row = document.querySelector('.stage-toolbar');
+  row.classList.remove('tight', 'ctx');
+  const tooMany = () => row.scrollWidth > row.clientWidth + 1;
+  if (!tooMany()) return;
+  row.classList.add('tight');
+  if (!$('sel-toolbar').classList.contains('hidden') && tooMany()) row.classList.add('ctx');
+}
+
+/* A row that scrolls sideways says so, by fading at the end that has more.
+   Without it a row that happens to end between two buttons looks complete,
+   and whatever is past the edge might as well not exist. */
+function hintScroll(el) {
+  if (!el) return;
+  const max = el.scrollWidth - el.clientWidth;
+  el.classList.toggle('more-left', el.scrollLeft > 2);
+  el.classList.toggle('more-right', el.scrollLeft < max - 2);
+}
+
+/* Bring `item` into view inside a sideways-scrolling `row` — and nothing
+   else. `scrollIntoView` would also scroll every ancestor that can scroll,
+   which now includes the editor's main area on a screen too short to hold
+   it all. */
+function revealInRow(row, item) {
+  const r = row.getBoundingClientRect(), i = item.getBoundingClientRect();
+  if (i.left < r.left) row.scrollLeft -= r.left - i.left + 8;
+  else if (i.right > r.right) row.scrollLeft += i.right - r.right + 8;
+}
+
+/* The same for a pane that scrolls up and down. An item that is at least
+   half in view is left where it is: it can be seen, and moving it would
+   scroll away whatever is above it — for the first photos of a new book,
+   that is the "Add photos" button they were just added with. One that has
+   to move goes to the top, so that what comes after it shows as well. */
+function revealInPane(pane, item) {
+  const p = pane.getBoundingClientRect(), i = item.getBoundingClientRect();
+  const showing = Math.min(i.bottom, p.bottom) - Math.max(i.top, p.top);
+  if (showing >= i.height / 2) return;
+  pane.scrollTop += i.top - p.top - 6;
+}
+
+function fitChrome() {
+  if (!$('screen-editor').classList.contains('active')) return;
+  if (typing && !compact()) closeTypeBar();     // turned on its side mid-word
+  fitBar();
+  fitTools();
+  fitPage();
+}
+
+function watchLayout() {
+  window.addEventListener('resize', fitChrome);
+  // The interface font arrives after the first paint and is not the width
+  // of the one that stood in for it: whatever was measured before then —
+  // whether the bar fits in a row, how wide the language picker is — was
+  // measured in the wrong letters.
+  if (document.fonts && document.fonts.addEventListener) {
+    document.fonts.addEventListener('loadingdone', fitChrome);
+  }
+  const more = document.querySelector('.ed-more');
+  more.addEventListener('scroll', () => hintScroll(more), { passive: true });
+  // A mouse wheel turns these rows too. A trackpad or a finger already can;
+  // a plain wheel only scrolls down, and there is no down to scroll.
+  for (const row of [more, document.querySelector('.stage-toolbar')]) {
+    row.addEventListener('wheel', (e) => {
+      if (row.scrollWidth <= row.clientWidth || e.shiftKey) return;
+      if (Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+      row.scrollLeft += e.deltaY;
+      e.preventDefault();
+    }, { passive: false });
+  }
+  if (!('ResizeObserver' in window)) return;   // window resizes still fit
+  // The page's room changes without the window changing: a banner arrives,
+  // the bar goes to two rows. Only the page is fitted from here — it is
+  // inside the area being watched, so the watch cannot set itself off.
+  new ResizeObserver(() => {
+    if (S.dragging) {
+      // Not under a finger. Fit when it lifts.
+      window.addEventListener('pointerup', fitPage, { once: true });
+      window.addEventListener('pointercancel', fitPage, { once: true });
+      return;
+    }
+    fitPage();
+  }).observe($('canvas-wrap'));
+  // The bar's own contents change after the page loads (the Telegram button
+  // appears, a link is switched off). While it is one row the group is as
+  // wide as what is in it, so this fires when that grows. Next frame, not
+  // now: re-laying out the thing being watched from inside its own watch is
+  // what the browser calls a loop.
+  new ResizeObserver(() => requestAnimationFrame(() => {
+    if ($('screen-editor').classList.contains('active')) { fitBar(); }
+  })).observe(more);
+}
+
 /* Pointer event -> trim-origin mm coordinates on the page canvas. */
 function evToMM(e) {
   const r = $('page-canvas').getBoundingClientRect();
@@ -1358,6 +1599,7 @@ function evToMM(e) {
 function focusSelText() {
   // Synchronous: the box exists as soon as renderCanvas returns, and typing
   // may start immediately after the tap that created it.
+  if (compact()) { openTypeBar(); return; }
   const el = document.querySelector('.textbox.sel .textbox-content');
   if (!el) return;
   el.focus();
@@ -1373,8 +1615,10 @@ function canvasEditingFocus() {
   const a = document.activeElement;
   if (!a) return false;
   // Canvas text/caret, colour tools, and the selection toolbar all hold live
-  // references into the layout tree — don't rebuild under them.
-  return ['page-canvas', 'page-tools', 'sel-toolbar']
+  // references into the layout tree — don't rebuild under them. The type bar
+  // is the same thing by another route: on a phone it is where the caret is
+  // while page text is being typed.
+  return ['page-canvas', 'page-tools', 'sel-toolbar', 'type-bar']
     .some((id) => $(id).contains(a));
 }
 
@@ -1398,6 +1642,10 @@ function renderFacingPage() {
   const partnerIdx = S.page < 0 ? -1 : facingPage(S.page);
   wrap.classList.toggle('spread', partnerIdx !== -1);
   if (partnerIdx !== -1) wrap.classList.toggle('flip', !isLeftPage(S.page));
+  // One page or two has just been decided, and with it how wide a page is.
+  // Now, not when the browser next gets round to telling us: whatever reads
+  // the page's size in the rest of this turn must read the new one.
+  fitPage();
   const old = $('facing-canvas');
   if (old) old.remove();
   if (partnerIdx === -1) return;
@@ -1420,7 +1668,6 @@ function renderFacingPage() {
 /* Draw a page's content with no handles and no handlers — used for the
    facing page, whose job is to show the join, not to be edited. */
 function renderStaticPage(el, page) {
-  const scale = el.clientWidth / CANVAS_W;
   el.append(gutterGuide(page.index));
   for (const pl of page.placements) {
     const box = h('div', { class: 'placement' });
@@ -1445,7 +1692,7 @@ function renderStaticPage(el, page) {
     el.append(h('div', {
       class: 'textbox static',
       style: `left:${pct(tb.x_mm + BLEED, CANVAS_W)};top:${pct(tb.y_mm + BLEED, CANVAS_H)};`
-        + `width:${pct(tb.w_mm, CANVAS_W)};font-size:${tb.size_pt * PT_MM * scale}px;`
+        + `width:${pct(tb.w_mm, CANVAS_W)};font-size:${ptSize(tb.size_pt)};`
         + `text-align:${tb.align};color:${tb.color};font-family:${fontStack(tb.font)}`
         + (tb.rotation ? `;transform:rotate(${tb.rotation}deg)` : ''),
     }, h('div', { class: 'textbox-content' }, tb.content)));
@@ -1678,7 +1925,6 @@ function renderCover(canvas) {
       frame.append(h('span', { class: `pl-soft ${res}` }, t(`res.${res}`)));
     }
   }
-  const scale = canvas.clientWidth / CANVAS_W;   // px per mm
   // White only where the title really lands on the photo; contrasting ink
   // otherwise — the same rule both renderers use (A70).
   const onPhoto = !!photo && titleOnCoverPhoto(cover);
@@ -1689,7 +1935,7 @@ function renderCover(canvas) {
   const rot = cover.title_rotation || 0;
   const selected = S.sel && S.sel.kind === 'cover';
 
-  const titles = buildCoverTitles(cover, scale, textColor, selected);
+  const titles = buildCoverTitles(cover, textColor, selected);
 
   for (const st of cover.stickers || []) {
     canvas.append(makeSticker(st, cover.stickers));
@@ -1700,7 +1946,7 @@ function renderCover(canvas) {
 /* The cover's title block as a detached element, or null when this cover
  * has none. Built apart from `renderCover` so that "no title" can mean no
  * element at all rather than an invisible one. */
-function buildCoverTitles(cover, scale, textColor, selected) {
+function buildCoverTitles(cover, textColor, selected) {
   const cx = cover.title_x_mm ?? TRIM_W / 2;
   const cy = cover.title_y_mm ?? 122;
   const rot = cover.title_rotation || 0;
@@ -1726,7 +1972,7 @@ function buildCoverTitles(cover, scale, textColor, selected) {
     class: 'cover-title', value: cover.title, maxlength: '200',
     placeholder: t('cover.titlePh'),
   });
-  title.style.fontSize = `${cover.title_size_pt * PT_MM * scale}px`;
+  title.style.fontSize = ptSize(cover.title_size_pt);
   title.style.fontFamily = fontStack(cover.title_font);
   title.style.color = textColor;
   /* Typing the first character, or deleting the last, changes what the
@@ -1738,6 +1984,9 @@ function buildCoverTitles(cover, scale, textColor, selected) {
     if (before === coverHasTitle(cover)) return;
     updatePageLabel();
     renderPageTools();
+    // The title's own tools gain or lose its colour by the same rule, and
+    // the row is measured again now that what is in it has changed.
+    renderSelToolbar();
   };
   title.addEventListener('input', () => {
     const before = coverHasTitle(cover);
@@ -1749,7 +1998,7 @@ function buildCoverTitles(cover, scale, textColor, selected) {
     class: 'cover-subtitle', value: cover.subtitle, maxlength: '200',
     placeholder: t('cover.subtitlePh'),
   });
-  subtitle.style.fontSize = `${0.5 * cover.title_size_pt * PT_MM * scale}px`;
+  subtitle.style.fontSize = ptSize(0.5 * cover.title_size_pt);
   subtitle.style.fontFamily = fontStack(cover.title_font);
   subtitle.style.color = textColor;
   subtitle.addEventListener('input', () => {
@@ -1776,6 +2025,10 @@ function buildCoverTitles(cover, scale, textColor, selected) {
     e.preventDefault();
     e.stopPropagation();
     S.dragging = true;
+    // Read when the drag starts, not when the cover was drawn: the page may
+    // have changed size since, and the title would then travel faster or
+    // slower than the finger moving it.
+    const scale = canvasScale();
     const snap = makeSnap();
     const sx = e.clientX, sy = e.clientY;
     const ox = cover.title_x_mm ?? TRIM_W / 2;
@@ -1867,8 +2120,8 @@ function buildCoverTitles(cover, scale, textColor, selected) {
         if (S.pinching) return;
         const f = clamp(Math.hypot(ev.clientX - ccx, ev.clientY - ccy) / d0, 0.25, 6);
         cover.title_size_pt = clamp(Math.round(origSize * f), 4, 144);
-        title.style.fontSize = `${cover.title_size_pt * PT_MM * scale}px`;
-        subtitle.style.fontSize = `${0.5 * cover.title_size_pt * PT_MM * scale}px`;
+        title.style.fontSize = ptSize(cover.title_size_pt);
+        subtitle.style.fontSize = ptSize(0.5 * cover.title_size_pt);
       };
       const up = () => {
         S.dragging = false;
@@ -1888,8 +2141,8 @@ function buildCoverTitles(cover, scale, textColor, selected) {
     apply: (f, da, o) => {
       cover.title_size_pt = clamp(Math.round(o.size * f), 4, 144);
       cover.title_rotation = normDeg(o.rot + da);
-      title.style.fontSize = `${cover.title_size_pt * PT_MM * scale}px`;
-      subtitle.style.fontSize = `${0.5 * cover.title_size_pt * PT_MM * scale}px`;
+      title.style.fontSize = ptSize(cover.title_size_pt);
+      subtitle.style.fontSize = ptSize(0.5 * cover.title_size_pt);
       titles.style.transform = 'translate(-50%, -50%)'
         + (cover.title_rotation ? ` rotate(${cover.title_rotation}deg)` : '');
     },
@@ -1940,9 +2193,8 @@ function renderPage(canvas) {
     canvas.append(makeSticker(st, page.stickers));
   }
 
-  const scale = canvas.clientWidth / CANVAS_W;   // px per mm
   for (const tb of page.texts) {
-    canvas.append(makeTextBox(tb, scale));
+    canvas.append(makeTextBox(tb));
   }
 }
 
@@ -2470,6 +2722,9 @@ let stickerTab = null;
 
 function buildStickerPanel() {
   const tabs = $('sp-tabs');
+  // On a phone the packs are one row, swiped sideways. Rebuilding it must not
+  // throw the row back to its start with the pack just chosen out of sight.
+  const at = tabs.scrollLeft;
   tabs.innerHTML = '';
   for (const cat of STICKER_CATEGORIES) {
     tabs.append(h('button', {
@@ -2477,6 +2732,7 @@ function buildStickerPanel() {
       onclick: () => { stickerTab = cat; buildStickerPanel(); },
     }, CATEGORY_EMOJI[cat] || cat));
   }
+  tabs.scrollLeft = at;
   const grid = $('sp-grid');
   grid.innerHTML = '';
   for (const [sid, cat] of Object.entries(STICKERS)) {
@@ -2488,8 +2744,25 @@ function buildStickerPanel() {
   }
 }
 
+/* Fold the tray down to its row of tabs, or open it again (phones: the
+   button is not shown anywhere else, and neither state changes anything in
+   a wide window). Whatever needs the tray opens it — choosing a tab, "+
+   Sticker", tapping an empty slot, starting an upload — so folding it can
+   never leave someone looking for where their photos went. */
+function setTrayOpen(open) {
+  $('tray').classList.toggle('folded', !open);
+  const btn = $('tray-fold');
+  const label = t(open ? 'tray.fold' : 'tray.unfold');
+  btn.setAttribute('aria-expanded', String(open));
+  btn.setAttribute('aria-label', label);
+  btn.title = label;
+}
+
+const trayOpen = () => !$('tray').classList.contains('folded');
+
 /* Canva-style side panel: the tray switches between Photos and Stickers. */
 function setTrayTab(tab) {
+  setTrayOpen(true);
   $('tab-photos').classList.toggle('active', tab === 'photos');
   $('tab-stickers').classList.toggle('active', tab === 'stickers');
   $('tray-photos').classList.toggle('hidden', tab !== 'photos');
@@ -2873,25 +3146,45 @@ function startPlacementResize(e, box, pl, corner) {
   window.addEventListener('pointerup', up);
 }
 
-function makeTextBox(tb, scale) {
+function makeTextBox(tb) {
   const box = h('div', {
     class: 'textbox' + (isSel('text', tb.id) ? ' sel' : '')
       + (tb.y_mm < 18 ? ' flip' : ''),
     'data-id': tb.id,
     style: `left:${pct(tb.x_mm + BLEED, CANVAS_W)};top:${pct(tb.y_mm + BLEED, CANVAS_H)};` +
            `width:${pct(tb.w_mm, CANVAS_W)};min-height:${pct(tb.h_mm, CANVAS_H)};` +
-           `font-size:${tb.size_pt * PT_MM * scale}px;text-align:${tb.align};color:${tb.color};` +
+           `font-size:${ptSize(tb.size_pt)};text-align:${tb.align};color:${tb.color};` +
            `font-family:${fontStack(tb.font)}` +
            (tb.rotation ? `;transform:rotate(${tb.rotation}deg)` : ''),
   });
   const content = h('div', {
     class: 'textbox-content',
-    contenteditable: S.locked ? 'false' : 'true',
+    // On a small screen the words are typed in the type bar — openTypeBar().
+    contenteditable: S.locked || compact() ? 'false' : 'true',
     'data-ph': t('tool.addText').replace('+ ', ''),
   }, tb.content);
   content.addEventListener('input', () => {
-    tb.content = content.innerText.slice(0, 1000);
+    // One line (see oneLine). A break at the very end is the browser's own
+    // bookkeeping and is simply not stored; one in the middle got here some
+    // way Enter and paste do not cover (a drop, an input method) and is
+    // taken out of the page as well as out of the words.
+    const raw = content.innerText;
+    const text = oneLine(raw);
+    if (BREAKS.test(raw.replace(/[\r\n]+$/, ''))) {
+      content.textContent = text;
+      caretToEnd(content);
+    }
+    tb.content = text.slice(0, 1000);
     markDirty();
+  });
+  content.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); content.blur(); }
+  });
+  content.addEventListener('paste', (e) => {
+    // As words, on one line — not as whatever markup they were copied with.
+    const text = oneLine((e.clipboardData || window.clipboardData).getData('text'));
+    e.preventDefault();
+    if (text) document.execCommand('insertText', false, text);
   });
   content.addEventListener('focus', () => select({ kind: 'text', id: tb.id }, true));
 
@@ -2968,7 +3261,6 @@ function makeTextBox(tb, scale) {
     getState: () => ({ size: tb.size_pt, w: tb.w_mm, h: tb.h_mm,
                        x: tb.x_mm, y: tb.y_mm, rot: tb.rotation || 0 }),
     apply: (f, da, o) => {
-      const scale = canvasScale();
       tb.size_pt = clamp(Math.round(o.size * f), 4, 144);
       tb.w_mm = clamp(o.w * f, 15, TRIM_W - 2 * SAFE);
       tb.h_mm = Math.max(5, o.h * f);
@@ -2979,7 +3271,7 @@ function makeTextBox(tb, scale) {
       box.style.top = pct(tb.y_mm + BLEED, CANVAS_H);
       box.style.width = pct(tb.w_mm, CANVAS_W);
       box.style.minHeight = pct(tb.h_mm, CANVAS_H);
-      box.style.fontSize = `${tb.size_pt * PT_MM * scale}px`;
+      box.style.fontSize = ptSize(tb.size_pt);
       box.style.transform = tb.rotation ? `rotate(${tb.rotation}deg)` : '';
     },
     end: () => { markDirty(); renderCanvas(true); renderSelToolbar(); },
@@ -3022,7 +3314,6 @@ function startTextScale(e, box, tb) {
   const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
   const d0 = Math.max(8, Math.hypot(e.clientX - cx, e.clientY - cy));
   const o = { size: tb.size_pt, w: tb.w_mm, h: tb.h_mm, x: tb.x_mm, y: tb.y_mm };
-  const scale = canvasScale();
   const move = (ev) => {
     const f = clamp(Math.hypot(ev.clientX - cx, ev.clientY - cy) / d0, 0.25, 6);
     tb.size_pt = clamp(Math.round(o.size * f), 4, 144);
@@ -3034,7 +3325,7 @@ function startTextScale(e, box, tb) {
     box.style.top = pct(tb.y_mm + BLEED, CANVAS_H);
     box.style.width = pct(tb.w_mm, CANVAS_W);
     box.style.minHeight = pct(tb.h_mm, CANVAS_H);
-    box.style.fontSize = `${tb.size_pt * PT_MM * scale}px`;
+    box.style.fontSize = ptSize(tb.size_pt);
   };
   const up = () => {
     S.dragging = false;
@@ -3175,11 +3466,69 @@ function highlightSel() {
 
 /* ---------- selection toolbar ---------- */
 
+/* The tick that lets go of the selection.
+ *
+ * Only shown when the selection's tools have taken the whole tool row (see
+ * `fitTools`), which is when it is needed: the page's own tools are out of
+ * sight, and on a phone a page that fills the screen leaves almost nothing
+ * round it to tap in order to deselect. Drawn, like the cross, so it looks
+ * the same on every phone instead of however that phone draws a check mark.
+ */
+function tick(px = 14) {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('width', String(px));
+  svg.setAttribute('height', String(px));
+  svg.setAttribute('viewBox', '0 0 14 14');
+  svg.setAttribute('aria-hidden', 'true');
+  const path = document.createElementNS(ns, 'path');
+  path.setAttribute('d', 'M2 7.5l3.4 3.4L12 3.6');
+  path.setAttribute('stroke', 'currentColor');
+  path.setAttribute('stroke-width', '2');
+  path.setAttribute('fill', 'none');
+  path.setAttribute('stroke-linecap', 'round');
+  path.setAttribute('stroke-linejoin', 'round');
+  svg.append(path);
+  return svg;
+}
+
+function deselect() {
+  // Blur first: a redraw is refused while the caret is in something on the
+  // page, and on a phone this is also what puts the keyboard away.
+  if (document.activeElement && document.activeElement !== document.body) {
+    document.activeElement.blur();
+  }
+  S.sel = null;
+  renderCanvas(true);
+}
+
+let shownSel = '';
+
 function renderSelToolbar() {
+  // The type bar belongs to one text box. Whatever else is selected now —
+  // or nothing, or another page — it is not typing into that one any more.
+  if (typing && !(S.sel && S.sel.kind === 'text' && S.sel.id === typing.id
+                  && S.page === typing.page)) closeTypeBar();
+  drawSelToolbar();
+  fitTools();
+  // A different thing selected starts its tools from the beginning; the same
+  // thing redrawn (a zoom step, a new colour) stays where it was scrolled to.
+  const now = S.sel ? `${S.page}:${S.sel.kind}:${S.sel.idx ?? S.sel.id ?? ''}` : '';
+  if (now !== shownSel) {
+    shownSel = now;
+    document.querySelector('.stage-toolbar').scrollLeft = 0;
+  }
+}
+
+function drawSelToolbar() {
   const bar = $('sel-toolbar');
   bar.innerHTML = '';
   if (!S.sel || S.locked) { bar.classList.add('hidden'); return; }
   bar.classList.remove('hidden');
+  bar.append(h('button', {
+    class: 'btn small sel-done', type: 'button',
+    'aria-label': t('tool.done'), title: t('tool.done'), onclick: deselect,
+  }, tick()));
 
   if (S.sel.kind === 'placement') {
     const page = pageDoc();
@@ -3236,7 +3585,7 @@ function renderSelToolbar() {
         },
       }, pl.fit === 'cover' ? t('tool.fitContain') : t('tool.fitCover')),
       h('button', {
-        class: 'btn small danger',
+        class: 'btn small danger pin',
         onclick: () => {
           if (pl.spread_id) unspanFold(pl);   // drop the far half first
           page.placements.splice(idx, 1);
@@ -3289,7 +3638,7 @@ function renderSelToolbar() {
       }, label));
     }
     bar.append(color, h('button', {
-      class: 'btn small danger',
+      class: 'btn small danger pin',
       onclick: () => {
         page.texts = page.texts.filter((x) => x.id !== tb.id);
         S.sel = null;
@@ -3302,7 +3651,7 @@ function renderSelToolbar() {
     const st = list.find((x) => x.id === S.sel.id);
     if (!st) { bar.classList.add('hidden'); return; }
     bar.append(h('button', {
-      class: 'btn small danger',
+      class: 'btn small danger pin',
       onclick: () => {
         list.splice(list.indexOf(st), 1);
         S.sel = null;
@@ -3336,6 +3685,24 @@ function renderSelToolbar() {
       renderCanvas(true);
     });
     bar.append(fontSel, size);
+    /* The title's colour lives with the page's tools, beside the cover's
+       colour. When the title's tools have the row to themselves those are
+       out of sight, and changing the colour of the thing you have selected
+       would mean letting go of it first — so it comes along. Hidden while
+       both sets are showing, or there would be two of it. */
+    if (coverHasTitle(cover)) {
+      const titleColor = colorControl(
+        cover.title_color || (cover.photo_id ? '#ffffff' : '#1a1a1a'),
+        t('tool.titleColor'), (v) => {
+          cover.title_color = v;
+          for (const inp of document.querySelectorAll('.cover-titles input')) {
+            inp.style.color = v;
+          }
+          markDirty();
+        });
+      titleColor.classList.add('ctx-only');
+      bar.append(titleColor);
+    }
     /* Two different removals used to be one button labelled "Remove" (A104).
        Selecting the title block offered it, and it cleared `cover.photo_id`
        — so on a cover with no photo it was a button you could press that did
@@ -3383,6 +3750,188 @@ function addCoverTitle() {
   if (el) el.focus();
 }
 
+/* ---------- typing ---------- */
+
+/* Page text is ONE line. The printed page and the preview both draw it as a
+   single line from a single point; neither wraps it and neither knows what a
+   line break is. The editor did not know that: Enter put a break in, the
+   editor showed two lines until the next redraw, the print file would have
+   shown one line with a box where the break was — and the preview refused
+   to draw at all ("can't measure length of multiline text"), which the
+   customer saw as "Preview failed — try again" with nothing to say why and
+   no way to order the book until they happened to delete the right text.
+
+   So a break becomes a space, here and on the server, and Enter means what
+   it means in every other one-line field: done. */
+const BREAKS = /[\r\n\t\u000b\u000c\u001c-\u001e\u0085\u2028\u2029]+/;
+const oneLine = (text) => String(text || '').split(BREAKS).filter(Boolean).join(' ');
+
+function caretToEnd(el) {
+  const range = document.createRange();
+  range.selectNodeContents(el);
+  range.collapse(false);
+  const sel = window.getSelection();
+  sel.removeAllRanges();
+  sel.addRange(range);
+}
+
+/* The page is drawn at the size it will print — that is what makes it a
+   preview. On a phone it also makes text unusable to type: 14pt on a page
+   drawn 176px wide is letters under 6px tall, typed into a box 16px high,
+   usually under the keyboard.
+
+   So on a small screen the words are typed in a field of their own: one
+   line, at a size that can be read, at the top of the page's area where no
+   keyboard reaches. The box on the page is not editable there; it shows the
+   words arriving, at their true size. A real <input>, not a second
+   contenteditable: it has a keyboard "done" key, it cannot hold a line
+   break, and it survives the page being redrawn underneath it.
+
+   Tied to the same width as the stacked layout (editor.css, max-width
+   860px) so the two cannot disagree about what a small screen is. */
+const compact = () => window.matchMedia('(max-width: 860px)').matches;
+
+/* WHICH box the field is typing into: its page and its id — never the box
+   itself. The layout is one tree and it is replaced whole (by the server's
+   copy after a save, by a reload after a conflict). A box kept from before
+   such a swap is no longer part of the book: words typed into it showed in
+   the field, went nowhere, and vanished from the page at the next redraw.
+   Hence `typedBox()`, which finds it again every time. */
+let typing = null;
+
+/* True from the moment the field opens until the next press begins. See
+   `bindTypeBar`. */
+let typingJustOpened = false;
+
+function typedBox() {
+  // (A book that has been ordered since takes no more typing.)
+  if (!typing || !S.book || S.locked || S.page !== typing.page) return null;
+  const page = S.book.layout.pages[typing.page];
+  return (page && page.texts.find((x) => x.id === typing.id)) || null;
+}
+
+function openTypeBar() {
+  const tb = S.sel && S.sel.kind === 'text' && S.page >= 0 && !S.locked
+    ? S.book.layout.pages[S.page].texts.find((x) => x.id === S.sel.id) : null;
+  if (!tb) return;
+  const field = $('type-field');
+  const label = t('tool.addText').replace('+ ', '');
+  typing = { page: S.page, id: tb.id };
+  typingJustOpened = true;
+  field.value = oneLine(tb.content);
+  field.placeholder = label;
+  field.setAttribute('aria-label', label);
+  $('type-bar').classList.remove('hidden');
+  field.focus();
+  // At the end, where the next word goes. (A field that takes focus from a
+  // script selects nothing and puts the caret wherever the browser likes.)
+  field.setSelectionRange(field.value.length, field.value.length);
+}
+
+/* The field's words into the box they belong to; true if that changed it. */
+function putTyped(tb) {
+  const words = oneLine($('type-field').value).slice(0, 1000);
+  if (tb.content === words) return false;
+  tb.content = words;
+  return true;
+}
+
+function closeTypeBar() {
+  if (!typing && $('type-bar').classList.contains('hidden')) return;
+  // What is in the field when typing ends is what the box says. Every
+  // keystroke has already put it there — unless the book was fetched again
+  // in between (a save refused because the book changed somewhere else),
+  // which leaves the field holding words the fetched book has never seen.
+  // Nothing is redrawn here: this runs in the middle of whatever tap ended
+  // the typing, and that tap may be the start of a drag.
+  const tb = typedBox();
+  typing = null;
+  typingJustOpened = false;
+  if (tb && putTyped(tb)) markDirty();
+  $('type-bar').classList.add('hidden');
+  const field = $('type-field');
+  if (document.activeElement === field) field.blur();
+}
+
+function bindTypeBar() {
+  const field = $('type-field');
+  field.addEventListener('input', () => {
+    const tb = typedBox();
+    if (!tb) {
+      // Its box is no longer in the book: the book was replaced by a newer
+      // copy that never had it. Put the field away and draw what the book
+      // holds now, so the page shows no box that is not in it.
+      closeTypeBar();
+      renderCanvas(true);
+      return;
+    }
+    putTyped(tb);
+    const shown = document.querySelector(`.textbox[data-id="${tb.id}"] .textbox-content`);
+    if (shown) shown.textContent = tb.content;
+    markDirty();
+  });
+  field.addEventListener('keydown', (e) => {
+    // (Not while an input method is still composing: there Enter picks the
+    // candidate, and is not ours.)
+    if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); field.blur(); }
+  });
+  // Done typing, however it happened: Enter, the keyboard's own "done", a tap
+  // somewhere else. The box stays selected, so its font and colour are still
+  // in the tool row for the words just typed.
+  field.addEventListener('blur', closeTypeBar);
+
+  /* The tap that opens the field must not also be the tap that closes it.
+
+     A finger's tap is followed, once the finger has lifted, by a mouse press
+     at the same spot — for the sake of pages that only know about mice — and
+     a mouse press on something that cannot take the caret takes it away from
+     whatever has it. Double-tapping the page to type there opens the field
+     as the finger lifts, so that late press landed on the page and shut the
+     field again before a letter could be typed: a box appeared, selected,
+     with nowhere to type into it.
+
+     So the press that belongs to the opening tap is told to leave the caret
+     alone. It is recognised by order, not by a timer: it is the one mouse
+     press that arrives after the field opened and before any new press has
+     begun (a pointerdown always comes first, for a finger and for a real
+     mouse alike). */
+  document.addEventListener('pointerdown', () => { typingJustOpened = false; }, true);
+  document.addEventListener('mousedown', (e) => {
+    if (typingJustOpened && typing) e.preventDefault();
+  }, true);
+}
+
+/* Ink for new text that can be read against what it lands on: white over a
+   photograph, otherwise whichever of near-black and white the page colour
+   calls for — the rule the cover title already follows. It was always
+   near-black, and the place new text goes is the foot of the page, which in
+   the commonest layout is the darker half of a photograph.
+
+   A photo set to "fit" does not fill its slot, and the bands beside it are
+   the page: white ink there would be white on white. Hence the rectangle the
+   photo is actually drawn in, not the slot's. */
+function inkAt(page, x_mm, y_mm) {
+  for (const pl of page.placements) {
+    const photo = photoById(pl.photo_id);
+    // A place whose photo has gone is bare page until it is given another
+    // (drafts from before deleting a photo took it off its pages, A80).
+    if (!photo) continue;
+    let r = pl;
+    if (pl.fit === 'contain' && photo.width && photo.height) {
+      const turned = Math.abs(pl.rotation || 0) % 180 === 90;
+      const pw = turned ? photo.height : photo.width, ph = turned ? photo.width : photo.height;
+      const k = Math.min(pl.w_mm / pw, pl.h_mm / ph);
+      r = {
+        x_mm: pl.x_mm + (pl.w_mm - pw * k) / 2, y_mm: pl.y_mm + (pl.h_mm - ph * k) / 2,
+        w_mm: pw * k, h_mm: ph * k,
+      };
+    }
+    if (x_mm >= r.x_mm && x_mm <= r.x_mm + r.w_mm
+        && y_mm >= r.y_mm && y_mm <= r.y_mm + r.h_mm) return '#ffffff';
+  }
+  return autoTitleColor(page.bg_color);
+}
+
 function addTextBox() {
   addTextBoxAt(TRIM_W / 2, 177);   // classic caption spot near the bottom
 }
@@ -3393,12 +3942,14 @@ function addTextBoxAt(cx, cy) {
   const page = S.book.layout.pages[S.page];
   if (page.texts.length >= 20) return;
   const w = 70, hgt = 14;
+  const x = clamp(cx - w / 2, SAFE, TRIM_W - SAFE - w);
+  const y = clamp(cy - hgt / 2, SAFE, TRIM_H - SAFE - hgt);
   const tb = {
     id: `t${Date.now().toString(36)}${Math.floor(Math.random() * 1e4)}`,
-    x_mm: clamp(cx - w / 2, SAFE, TRIM_W - SAFE - w),
-    y_mm: clamp(cy - hgt / 2, SAFE, TRIM_H - SAFE - hgt),
-    w_mm: w, h_mm: hgt,
-    content: '', font: 'sans', size_pt: 14, align: 'center', color: '#1a1a1a',
+    x_mm: x, y_mm: y, w_mm: w, h_mm: hgt,
+    content: '', font: 'sans', size_pt: 14, align: 'center',
+    // Where the first line of type sits, not the middle of the box.
+    color: inkAt(page, x + w / 2, y + (14 * PT_MM) / 2),
   };
   page.texts.push(tb);
   S.sel = { kind: 'text', id: tb.id };
@@ -3432,7 +3983,7 @@ function renderFilm() {
                       t('page.back'), false,
                       design && design.back_display_url));
   const active = nav.querySelector('.film-item.active');
-  if (active) active.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  if (active) revealInRow(nav, active);
 }
 
 function filmItem(index, photo, label, empty, artUrl) {
@@ -4146,6 +4697,7 @@ function bind() {
   });
   $('btn-delete-sel').addEventListener('click', deleteSelectedPhotos);
   $('btn-add-text').addEventListener('click', addTextBox);
+  bindTypeBar();
   $('btn-add-sticker').addEventListener('click', () => setTrayTab('stickers'));
   $('btn-cover-design').addEventListener('click', (e) => {
     e.stopPropagation();
@@ -4162,6 +4714,7 @@ function bind() {
   $('btn-add-title').addEventListener('click', addCoverTitle);
   $('tab-photos').addEventListener('click', () => setTrayTab('photos'));
   $('tab-stickers').addEventListener('click', () => setTrayTab('stickers'));
+  $('tray-fold').addEventListener('click', () => setTrayOpen(!trayOpen()));
   $('btn-autofill').addEventListener('click', autoFill);
   $('btn-share').addEventListener('click', shareBook);
   $('btn-share-off').addEventListener('click', revokeShare);
@@ -4280,9 +4833,9 @@ function bind() {
     sendReceipt(file);
   });
 
-  window.addEventListener('resize', () => {
-    if ($('screen-editor').classList.contains('active')) renderCanvas();
-  });
+  // The page is fitted to its room and everything on it is placed in the
+  // page's own units, so a new window size needs measuring, not redrawing.
+  watchLayout();
   window.addEventListener('beforeunload', (e) => {
     if (S.dirty || S.saving) { e.preventDefault(); e.returnValue = ''; }
   });

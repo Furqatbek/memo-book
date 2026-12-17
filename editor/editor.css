@@ -446,9 +446,106 @@ select {
 .start-track a:hover { color: var(--primary); box-shadow: var(--sh-md); }
 
 /* ---------- editor frame ---------- */
+/* The top bar is one row where one row holds it. Where it does not —
+   always on a phone, and on a laptop in the longer languages — `fitBar()`
+   in app.js adds .rows2, and everything between the save indicator and the
+   order button drops to a row of its own that scrolls sideways.
+
+   It used to do two other things instead. On a phone it wrapped into as
+   many rows as it took: four, which is 163px of a 667px screen gone before
+   the page gets anything. On a laptop it did not wrap at all and scrolled
+   as a whole, so in Russian at 1280px "Preview & order" hung off the
+   right-hand edge. */
 .ed-bar { flex-wrap: nowrap; overflow-x: auto; }
-.save-state { font-size: .85rem; color: var(--muted); white-space: nowrap; }
+.ed-bar > * { flex: none; }
+.ed-more {
+  display: flex; align-items: center; gap: 10px;
+  /* As wide as what is in it and no narrower, so that an overfull bar
+     overflows — which is the thing `fitBar()` measures. */
+  flex: 1 0 auto;
+}
+.ed-more > * { flex: none; }
+.ed-more > .spacer { flex: 1 0 0; }
+/* The save indicator gives way before anything else does, and has a floor:
+   whether the bar fits must not depend on whether it currently says
+   "Saving…" or "Saved", or the bar would change shape on every save. */
+.save-state {
+  font-size: .85rem; color: var(--muted); white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis;
+}
+.ed-bar > .save-state { flex: 0 1 auto; min-width: 4.5em; }
 .save-state.error { color: var(--danger); }
+
+/* Before it gives up on one row, the bar tightens: closer together, and
+   without the brand name (the home button beside it says the same thing).
+   That is the difference between one row and two on a 1280px laptop. */
+.ed-bar.tight, .ed-bar.tight > .ed-more { gap: 6px; }
+.ed-bar.tight > .ed-brand { display: none; }
+
+/* Two rows. A grid rather than a wrapping row, so that the top row is
+   exactly: back, brand, home, the save indicator (which shrinks to nothing
+   before anything else moves) and the order button (which never shrinks at
+   all). A wrapping row decides its line breaks before it shrinks anything,
+   and put the order button on a row of its own at 360px in Russian.
+
+   The last column is `1fr` and nothing cleverer. Written as
+   `minmax(max-content, 1fr)` it took the second row's full unscrolled width
+   as its own minimum — that row spans every column — and a 320px phone laid
+   the whole editor out 761px wide. A plain `1fr` column still cannot go
+   narrower than the button in it, whose label does not wrap. */
+.ed-bar.rows2 {
+  display: grid; overflow-x: visible; row-gap: 6px;
+  grid-template-columns: auto auto auto minmax(0, auto) 1fr;
+}
+.ed-bar.rows2 > #ed-back { grid-area: 1 / 1; }
+.ed-bar.rows2 > .ed-brand { grid-area: 1 / 2; }
+.ed-bar.rows2 > .home-link { grid-area: 1 / 3; }
+.ed-bar.rows2 > .save-state { grid-area: 1 / 4; min-width: 0; }
+.ed-bar.rows2 > #btn-preview { grid-area: 1 / 5; justify-self: end; }
+.ed-bar.rows2 > .ed-more {
+  grid-area: 2 / 1 / 3 / -1; min-width: 0;
+  overflow-x: auto; scrollbar-width: none;
+}
+.ed-bar.rows2 > .ed-more::-webkit-scrollbar { display: none; }
+.ed-bar.rows2 > .ed-more > .spacer { display: none; }
+/* The second row is the quieter one: the same controls, a size smaller. */
+.ed-bar.rows2 > .ed-more .btn { padding: 5px 10px; font-size: .88rem; }
+.ed-bar.rows2 > .ed-more select { padding: 5px 8px; font-size: .88rem; }
+/* The order of a row you may have to swipe. Two things in it must be on
+   the screen without one, and each has a browser check that says so.
+
+   The language, first. Whoever needs it cannot read the label on anything
+   else in this row, so it must not be something they have to go looking for
+   past the edge of the screen — which is where it was while this rule put
+   it last ("it is chosen once"): 828px along a 390px screen (`editorlang`).
+
+   The Telegram reminder, second, while it is being offered. It is how an
+   unfinished book is got back, and the person it is for is the one about to
+   close the tab; behind a swipe it is not an offer (`tgremind`).
+
+   Then what is used most: auto-place, then the size of the book. There is
+   not room for all four on a phone — `fitLangSelect()` in app.js gets the
+   language picker down to the width of the language it shows, which on a
+   360px screen is most of what auto-place has left. */
+.ed-bar.rows2 #ed-lang-select { order: -4; }
+.ed-bar.rows2 #btn-tg-remind { order: -3; }
+.ed-bar.rows2 #btn-autofill { order: -2; }
+.ed-bar.rows2 #tier-select { order: -1; }
+/* A sideways row fades at whichever end has more — see hintScroll(). */
+.ed-more.more-right {
+  -webkit-mask-image: linear-gradient(to left, transparent, #000 32px);
+  mask-image: linear-gradient(to left, transparent, #000 32px);
+}
+.ed-more.more-left {
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 32px);
+  mask-image: linear-gradient(to right, transparent, #000 32px);
+}
+.ed-more.more-left.more-right {
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 32px,
+    #000 calc(100% - 32px), transparent);
+  mask-image: linear-gradient(to right, transparent, #000 32px,
+    #000 calc(100% - 32px), transparent);
+}
 .ed-main { flex: 1; display: flex; min-height: 0; }
 
 /* tray */
@@ -544,27 +641,68 @@ select {
 /* stage */
 .stage { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0;
   position: relative; }
+/* One row, one height, whatever is selected (see fitTools() in app.js for
+   why: a row that grows takes its extra rows out of the page). What does not
+   fit is reached by scrolling the row sideways, never by wrapping it. */
 .stage-toolbar {
-  display: flex; align-items: center; gap: 8px; padding: 8px 14px; flex-wrap: wrap;
+  display: flex; align-items: center; gap: 8px; padding: 0 14px;
+  flex: none; height: 52px; flex-wrap: nowrap;
+  overflow-x: auto; overflow-y: hidden; scrollbar-width: none;
 }
-.page-label { font-weight: 600; font-size: .95rem; }
+.stage-toolbar::-webkit-scrollbar { display: none; }
+.stage-toolbar > *, .sel-toolbar > * { flex: none; }
+.page-label { font-weight: 600; font-size: .95rem; white-space: nowrap; }
 .sel-toolbar {
-  display: flex; gap: 6px; align-items: center; flex-wrap: wrap;
+  display: flex; gap: 6px; align-items: center; flex-wrap: nowrap;
   background: #fff; border: 1px solid var(--line); border-radius: var(--radius);
   padding: 4px 6px;
+}
+/* Step one when the row is too full: the colour buttons lose their words. */
+.stage-toolbar.tight .color-tool span:not(.color-dot) { display: none; }
+.stage-toolbar.tight .color-tool { padding: 4px; }
+/* Step two: the selection's tools take the row, with a tick to hand it back
+   and the one destructive button pinned at the far end — always on screen,
+   and as far from the tick as the row allows. */
+.stage-toolbar.ctx > :not(.sel-toolbar) { display: none; }
+.stage-toolbar:not(.ctx) .sel-done,
+.stage-toolbar:not(.ctx) .ctx-only { display: none; }
+.stage-toolbar.ctx > .sel-toolbar {
+  flex: 1 0 auto; border: 0; background: none; padding: 0;
+}
+.sel-done {
+  display: inline-flex; align-items: center; justify-content: center;
+  color: var(--primary); border-color: var(--primary); background: #eef2fd;
+  min-width: 36px;
+}
+.stage-toolbar.ctx .sel-toolbar > .pin {
+  position: sticky; right: 0; margin-left: auto; z-index: 1;
+  /* Whatever scrolls underneath shows that it is underneath — fading out on
+     the left of the button, and covered outright on its right, where the
+     row's own padding would otherwise show a sliver of the next button. */
+  box-shadow: -10px 0 10px -4px var(--bg), 16px 0 0 0 var(--bg);
 }
 .sel-toolbar input[type=color] {
   width: 30px; height: 30px; border: 1px solid var(--line); border-radius: 6px;
   padding: 1px; background: #fff;
 }
+/* The page's room: whatever the tool row and the page strip leave. A flex
+   item with a zero basis and no minimum, so its size never depends on what
+   is in it — which is what lets fitPage() measure it and then size the page
+   to it without the two chasing each other. */
 .canvas-wrap {
-  flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center;
+  flex: 1 1 0; min-height: 0; min-width: 0;
+  display: flex; align-items: center; justify-content: center;
   padding: 8px 16px;
+  /* One millimetre of page, in px. fitPage() keeps it true; this is only
+     what type falls back on in the instant before it first runs. */
+  --mm: 2px;
 }
 .page-canvas {
   position: relative; aspect-ratio: 154 / 216; background: #fff;
   box-shadow: 0 8px 30px rgba(0,0,0,.13);
-  width: min(100%, calc((100dvh - 250px) * 154 / 216));
+  /* Set by fitPage() from the measured room. The fallback is the old guess,
+     for the instant before the script has run. */
+  flex: none; width: var(--page-w, min(100%, calc((100vh - 300px) * 154 / 216)));
   overflow: hidden;
 }
 .guide { position: absolute; pointer-events: none; z-index: 3; }
@@ -591,6 +729,17 @@ select {
   border-color: var(--primary); color: var(--primary); background: #eef2fd;
   font-weight: 600;
 }
+/* Typing on a small screen (openTypeBar() in app.js). Laid OVER the top of
+   the page's area, not given a row of its own: a row would take its height
+   out of the page, and the page would shrink under the words as the keyboard
+   came up. And at the top because that is the one part of the screen no
+   keyboard covers. Not shown at all in a wide window, where text is typed
+   on the page. */
+.type-bar { display: none; }
+/* Folds the tray down to its tabs. Only where the tray is stacked under the
+   page and the two share one short screen (see the phone rules below); in a
+   wide window the tray is a column of its own and this is not shown. */
+.tray-fold { display: none; }
 .tray-pane {
   display: flex; flex-direction: column; gap: 10px; min-height: 0;
   flex: 1; overflow-y: auto;
@@ -634,7 +783,9 @@ select {
 /* Spread view: the facing page sits beside the edited one, in reading
    order, so a photo across the fold reads as one picture. */
 .canvas-wrap.spread { display: flex; align-items: center; justify-content: center; gap: 0; }
-.canvas-wrap.spread .page-canvas { width: min(48%, calc((100dvh - 250px) * 154 / 216)); }
+.canvas-wrap.spread .page-canvas {
+  width: var(--page-w, min(50%, calc((100vh - 300px) * 154 / 216)));
+}
 .canvas-wrap.spread.flip { flex-direction: row-reverse; }
 .page-canvas.facing { position: relative; cursor: pointer; opacity: .96; }
 .page-canvas.facing::after {
@@ -913,6 +1064,12 @@ img.lay-thumb { object-fit: cover; display: block; }
 .film-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .film-label { font-size: .72rem; color: var(--muted); }
 .film-item.active .film-label { color: var(--primary); font-weight: 600; }
+/* In a short window the strip gives some of its height back to the page:
+   it is there to find a page by, not to look at one. */
+@media (min-width: 861px) and (max-height: 820px) {
+  .filmstrip { padding: 6px 14px 8px; }
+  .film-item { width: 46px; }
+}
 
 /* ---------- preview ---------- */
 .pv-body { flex: 1; overflow-y: auto; padding: 16px; display: flex;
@@ -1101,25 +1258,82 @@ img.lay-thumb { object-fit: cover; display: block; }
 
 /* ---------- responsive ---------- */
 @media (max-width: 860px) {
-  .ed-main { flex-direction: column-reverse; }
+  /* The page above, the photos below. In that order by `order`, not by
+     reversing the column: a reversed column that has to scroll starts
+     scrolled to its far end, which here would be the tray.
+
+     And it may have to scroll. On a screen too short for both — a phone on
+     its side, or an in-app browser that shrinks the window when the
+     keyboard opens — the stage keeps a floor and the rest is a swipe away.
+     The alternative, which is what happened before, is everything squeezed
+     into the same space on top of each other. */
+  .ed-main { flex-direction: column; overflow-y: auto; }
+  .stage { flex: 1 1 0; min-height: 270px; }
+  /* A fixed share of the screen, not "as tall as what is in it up to 30%":
+     the stickers tab is shorter than the photos tab, and the page changed
+     size every time you switched between them. */
   .tray {
-    width: 100%; border-right: 0; border-top: 1px solid var(--line);
-    flex-direction: column; max-height: 30dvh; padding: 8px 10px; gap: 8px;
+    order: 2; flex: none; width: 100%; border-right: 0; border-top: 1px solid var(--line);
+    flex-direction: column; padding: 8px 10px; gap: 8px;
+    height: clamp(150px, 28vh, 320px);
+    height: clamp(150px, 28dvh, 320px);
+  }
+  /* The tray and the page share one screen, and on a small phone there is
+     not enough of it for both: with the photos open, a 553px-tall screen
+     leaves the page about 120px of width. Folded, the tray is its row of
+     tabs and the page has the rest. Tapping a tab — or anything else that
+     needs the tray — opens it again. */
+  .tray-fold {
+    display: inline-flex; align-items: center; justify-content: center;
+    flex: none; width: 42px; border: 1px solid var(--line); background: #fff;
+    border-radius: 8px; color: var(--muted);
+  }
+  .tray-fold svg { transition: transform .15s var(--ease); }
+  .tray.folded { height: auto; }
+  .tray.folded > .tray-pane { display: none; }
+  .tray.folded .tray-fold svg { transform: rotate(180deg); }
+  .tray.folded .tray-tab.active {
+    border-color: var(--line); color: var(--muted); background: #fff; font-weight: 400;
   }
   .upload-zone {
     flex-direction: row; justify-content: center; gap: 8px; padding: 8px 10px;
   }
-  .tray-grid { grid-template-columns: repeat(auto-fill, minmax(56px, 1fr)); gap: 6px; }
-  .ph-del { opacity: 1; }
-  .page-canvas {
-    width: min(100%, calc((100dvh - 430px) * 154 / 216));
-    min-width: 180px;
+  .type-bar {
+    display: block; position: absolute; z-index: 12;
+    left: 10px; right: 10px; top: 50px;          /* just under the tool row */
   }
+  .type-field {
+    display: block; width: 100%; height: 44px; padding: 0 12px;
+    /* 16px and not a pixel less: under that, iOS zooms the whole page in
+       when the field takes focus and leaves it zoomed. */
+    font: inherit; font-size: 16px; color: var(--ink);
+    background: #fff; border: 2px solid var(--primary); border-radius: 10px;
+    box-shadow: var(--sh-md); outline: none;
+  }
+  .tray-grid { grid-template-columns: repeat(auto-fill, minmax(56px, 1fr)); gap: 6px; }
+  /* The sticker packs in one row, swiped sideways. Wrapped onto two they
+     left the stickers themselves a single line of the tray. */
+  .sp-tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .sp-tabs::-webkit-scrollbar { display: none; }
+  .sp-tab { flex: none; }
+  .ph-del { opacity: 1; }
   .canvas-wrap { padding: 6px 10px; }
-  .stage-toolbar { padding: 6px 10px; gap: 6px; }
-  .filmstrip { padding: 4px 10px 8px; gap: 6px; }
-  .film-item { width: 38px; }
-  .film-label { font-size: .66rem; }
+  .stage-toolbar { height: 44px; padding: 0 10px; gap: 6px; }
+  .sel-toolbar { padding: 3px 4px; gap: 4px; }
+  .filmstrip { padding: 2px 10px 5px; gap: 6px; }
+  .film-item { width: 34px; gap: 2px; }
+  .film-label { font-size: .66rem; line-height: 1.2; white-space: nowrap; }
+  /* The banners say one line's worth; they do not need a desktop's padding
+     to say it. */
+  #screen-editor > .notice.slim { padding: 5px 10px; font-size: .8rem; line-height: 1.3; }
+  .ed-bar, .ed-bar.rows2 { padding: 6px 10px; gap: 6px; row-gap: 6px; }
+  .ed-more { gap: 6px; }
+  .ed-bar .icon-btn, .ed-bar .icon-btn.home-link { width: 32px; height: 32px; }
+  .ed-bar.rows2 > .ed-more .btn { padding: 5px 9px; font-size: .84rem; }
+  .ed-bar.rows2 > .ed-more select { padding: 5px 6px; font-size: .84rem; }
+  /* No wider than "Oʻzbekcha" needs. Only "Qaraqalpaqsha" is longer, and it
+     is cut short with dots rather than paid for by everything after it. */
+  .ed-bar.rows2 #ed-lang-select { max-width: 7.6em; text-overflow: ellipsis; }
   .tray-hint { display: none; }
   .ed-bar .btn { padding: 8px 10px; font-size: .88rem; }
   .ed-brand { display: none; }
@@ -1145,12 +1359,11 @@ img.lay-thumb { object-fit: cover; display: block; }
   .type-grid { grid-template-columns: repeat(2, 1fr); }
   .pv-footer { justify-content: stretch; flex-direction: column; align-items: stretch; }
   .pv-footer .btn { width: 100%; }
-  /* Top bar: wrap instead of clipping — the primary action must never be
-     half-visible (Russian labels are long). It grows to fill its row. */
-  .ed-bar { flex-wrap: wrap; overflow-x: visible; padding: 8px 10px; gap: 6px; }
+  /* The primary action must never be half-visible (Russian labels are
+     long): it takes whatever its row has left. The row it is on is the top
+     one of two — see .rows2. */
   .ed-bar .btn { padding: 7px 9px; font-size: .84rem; }
-  .ed-bar .btn.primary { flex: 1 1 auto; text-align: center; }
-  .ed-bar .icon-btn { width: 32px; height: 32px; }
+  .ed-bar.rows2 > #btn-preview { justify-self: stretch; text-align: center; }
   .ed-bar select { padding: 6px 6px; font-size: .84rem; }
   .save-state { font-size: .78rem; }
   .stage-toolbar select, .sel-toolbar select { padding: 5px 4px; font-size: .82rem; }

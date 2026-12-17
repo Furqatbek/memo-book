@@ -138,10 +138,25 @@ async function savedCover(page) {
   check('both lines reached the cover',
     both.includes('Bizning kitobimiz') && both.includes('2026'),
     JSON.stringify(both));
-  await page.selectOption('#cfg-size', '36');
+  // The size as DRAWN — what the browser used — not the style attribute read
+  // back. That attribute held px and now holds a formula in the page's own
+  // millimetres (A108), so parsing it reported a failure while the title was
+  // the right size. And "is a positive number" never did show that the
+  // control CHANGES anything: this compares before with after, and after
+  // with what that many points come to on a page this wide.
+  const drawn = () => page.evaluate(() => ({
+    px: parseFloat(getComputedStyle(document.querySelector('.cover-title')).fontSize),
+    mm: document.getElementById('page-canvas').clientWidth / 154,
+  }));
+  const before = await drawn();
+  const pick = (await page.inputValue('#cfg-size')) === '36' ? '48' : '36';
+  await page.selectOption('#cfg-size', pick);
   await page.waitForTimeout(250);
-  const size = await page.$eval('.cover-title', (el) => el.style.fontSize);
-  check('the size control changes the title', parseFloat(size) > 0, size);
+  const after = await drawn();
+  const want = Number(pick) * (25.4 / 72) * after.mm;
+  check('the size control changes the title',
+    Math.abs(after.px - want) < 0.6 && Math.abs(after.px - before.px) > 1,
+    `${before.px}px -> ${after.px}px; ${pick} pt on a page this wide is ${want.toFixed(1)}px`);
   await page.screenshot({ path: `${SHOTS}/104-settings-panel.png` });
 
   console.log('AND IT IS DISMISSIBLE THE INSTANT IT OPENS');
