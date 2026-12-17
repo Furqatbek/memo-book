@@ -1,4 +1,6 @@
 """Milestone 4 API tests: presigned upload flow, ingest, dedupe, delete."""
+from datetime import UTC, datetime, timedelta
+
 import anyio
 
 from app import storage
@@ -162,6 +164,48 @@ class TestBookIncludesPhotos:
         photos = resp.json()["photos"]
         assert len(photos) == 1
         assert photos[0]["photo_id"] == pid
+
+
+class TestTimesSayTheyAreUtc:
+    """Every time a photo carries leaves the API as an instant, zone and all.
+
+    These tests run on SQLite, which hands a stored time back without its
+    zone — as the dev server does, and as production (PostgreSQL) does not.
+    A time without a zone goes out as "2026-12-17T08:51:58", and to a browser
+    that is LOCAL time. The editor measures how long a photo has been
+    processing from `uploaded_at`; in Tashkent, five hours ahead, every photo
+    it caught mid-processing had "been stuck for five hours" and wore a red
+    "Failed" badge until the next poll found it ready. Seen on the tutorial
+    film, whose browser keeps Tashkent time, the moment the editor started
+    showing new photos at the top of the tray.
+    """
+
+    async def test_uploaded_at_is_an_instant_and_the_instant_is_now(self, client):
+        book = await make_book(client)
+        before = datetime.now(UTC)
+        await upload_photo(client, book, jpeg_bytes())
+        [photo] = await photo_list(client, book)
+        stamp = datetime.fromisoformat(photo["uploaded_at"])
+        assert stamp.utcoffset() == timedelta(0), photo["uploaded_at"]
+        assert abs(stamp - before) < timedelta(minutes=1), photo["uploaded_at"]
+
+    async def test_taken_at_says_so_too(self, client):
+        book = await make_book(client)
+        await upload_photo(client, book, jpeg_bytes(400, 300, exif=build_exif("2019:01:02 03:04:05")))
+        [photo] = await photo_list(client, book)
+        assert datetime.fromisoformat(photo["taken_at"]) == datetime(2019, 1, 2, 3, 4, 5, tzinfo=UTC)
+
+    async def test_the_book_gives_the_same_times_as_the_photo_list(self, client):
+        book = await make_book(client)
+        await upload_photo(client, book, jpeg_bytes())
+        [listed] = await photo_list(client, book)
+        resp = await client.get(f"/api/v1/books/{book['book_id']}", headers=auth(book))
+        [in_book] = resp.json()["photos"]
+        # The same instant. Not the same text: one route writes "+00:00" and
+        # the other "Z", and both are a zone.
+        in_book_at = datetime.fromisoformat(in_book["uploaded_at"])
+        assert in_book_at.utcoffset() == timedelta(0), in_book["uploaded_at"]
+        assert in_book_at == datetime.fromisoformat(listed["uploaded_at"])
 
 
 class TestClientSuppliedCaptureTime:

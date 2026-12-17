@@ -357,6 +357,25 @@ async def delete_photo(session: AsyncSession, book_id: uuid.UUID, edit_token: st
     await anyio.to_thread.run_sync(storage.delete_keys, keys)
 
 
+def _utc(value: datetime | None) -> datetime | None:
+    """A stored time as the instant it is: UTC, and saying so.
+
+    PostgreSQL hands a `timestamptz` back with its zone. SQLite — the dev
+    server, the tests, the tutorial films — forgets it, and a time without a
+    zone goes out as "2026-12-17T08:51:58" where API.md promises a Z. A
+    browser reads that as its own LOCAL time. The editor times a photo's
+    processing from `uploaded_at` to decide when it has stalled (three
+    minutes), so in Tashkent, five hours ahead of UTC, every photo it caught
+    mid-processing had "been stuck for five hours" and wore a red "Failed"
+    badge until the next poll found it ready. West of Greenwich the same
+    photo was uploaded in the future and could never be called stalled at
+    all.
+    """
+    if value is None or value.tzinfo is not None:
+        return value
+    return value.replace(tzinfo=UTC)
+
+
 def serialize_photo(photo: Photo) -> dict:
     res_status = None
     if photo.orig_width and photo.orig_height:
@@ -373,8 +392,8 @@ def serialize_photo(photo: Photo) -> dict:
         "height": photo.orig_height,
         "mime_original": photo.mime_original,
         "bytes_original": photo.bytes_original,
-        "taken_at": photo.taken_at,
-        "uploaded_at": photo.uploaded_at,
+        "taken_at": _utc(photo.taken_at),
+        "uploaded_at": _utc(photo.uploaded_at),
         "resolution_status": res_status,
         "duplicate_of": photo.duplicate_of,
         # Flagged so the owner can tell whose pictures are whose (CR-003-6),
