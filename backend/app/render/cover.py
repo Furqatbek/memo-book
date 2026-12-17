@@ -22,6 +22,7 @@ from reportlab.pdfgen import canvas as pdfcanvas
 from app.config import get_settings
 from app.domain.cover_templates import FULL_RECT, photo_rect_for, title_on_photo
 from app.domain.geometry import TRIM_H_MM, TRIM_W_MM, mm_to_px
+from app.domain.textline import one_line
 from app.domain.tiers import sides_per_sheet
 from app.render.compose import RenderError, _fit_cover, hex_to_rgb
 from app.render.interior import (
@@ -234,8 +235,8 @@ def auto_title_color(bg_color: str | None) -> str:
 
 def _draw_cover_text(c: pdfcanvas.Canvas, cover: dict, geo: CoverGeometry,
                      over_photo: bool) -> None:
-    title = (cover.get("title") or "").strip()
-    subtitle = (cover.get("subtitle") or "").strip()
+    title = one_line(cover.get("title")).strip()
+    subtitle = one_line(cover.get("subtitle")).strip()
     if not title and not subtitle:
         return
 

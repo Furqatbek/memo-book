@@ -46,6 +46,7 @@ def _draw_texts(img: Image.Image, page: dict,
     """
     factor = scale / PREVIEW_SCALE
     from app.domain.geometry import BLEED_MM, PX_PER_MM
+    from app.domain.textline import one_line
     from app.render.interior import family_ttf
 
     draw = ImageDraw.Draw(img)
@@ -55,7 +56,9 @@ def _draw_texts(img: Image.Image, page: dict,
         x = (text["x_mm"] + BLEED_MM) * PX_PER_MM * scale
         y = (text["y_mm"] + BLEED_MM) * PX_PER_MM * scale
         w = text["w_mm"] * PX_PER_MM * scale
-        content = text.get("content", "")
+        # One line, whatever was stored: `textlength` below raises on a line
+        # break, and that took the whole preview with it.
+        content = one_line(text.get("content", ""))
         align = text.get("align", "left")
         color = text.get("color", "#1a1a1a")
         rotation = float(text.get("rotation", 0) or 0) % 360
@@ -217,8 +220,10 @@ def render_preview_cover(cover: dict, photo_bytes: bytes | None,
 
     _draw_stickers(img, cover.get("stickers", []))
 
-    title = (cover.get("title") or "").strip()
-    subtitle = (cover.get("subtitle") or "").strip()
+    from app.domain.textline import one_line
+
+    title = one_line(cover.get("title")).strip()
+    subtitle = one_line(cover.get("subtitle")).strip()
     if title or subtitle:
         title_size = max(6, round(float(cover.get("title_size_pt") or 28)))
         family = cover.get("title_font")

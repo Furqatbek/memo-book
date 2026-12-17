@@ -19,6 +19,7 @@ from app.domain.geometry import (
     CANVAS_H_MM,
     CANVAS_W_MM,
 )
+from app.domain.textline import one_line
 from app.render.compose import RenderError, compose_page
 
 MM_TO_PT = 72 / 25.4
@@ -93,7 +94,9 @@ def _draw_text(c: pdfcanvas.Canvas, text: dict) -> None:
     # First baseline sits one em below the box top.
     y_pt = PAGE_H_PT - ((text["y_mm"] + BLEED_MM) * MM_TO_PT) - font_size
 
-    content = text.get("content", "")
+    # One line, whatever was stored (app.domain.textline): `drawString` would
+    # print a line break as a missing-glyph box.
+    content = one_line(text.get("content", ""))
     align = text.get("align", "left")
     rotation = float(text.get("rotation", 0) or 0) % 360
 

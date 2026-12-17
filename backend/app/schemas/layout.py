@@ -21,6 +21,7 @@ from app.domain.geometry import (
 )
 from app.domain.layouts import DEFAULT_LAYOUT, LAYOUT_IDS, MAX_PLACEMENTS_PER_PAGE
 from app.domain.stickers import sticker_ids
+from app.domain.textline import one_line
 
 LAYOUT_SCHEMA_VERSION = 1
 
@@ -72,6 +73,12 @@ class TextBoxDoc(BaseModel):
     # The safe-area clamp applies to the unrotated box; a rotated box's
     # corners may extend slightly past it — accepted for MVP.
     rotation: float = Field(default=0, ge=-360, le=360)
+
+    @field_validator("content")
+    @classmethod
+    def _content_is_one_line(cls, v: str) -> str:
+        # Never reject: like the clamp below, store what will be printed.
+        return one_line(v)
 
     @model_validator(mode="after")
     def _clamp_to_safe_area(self):
@@ -195,6 +202,13 @@ class CoverDoc(BaseModel):
     stickers: list[StickerDoc] = Field(default_factory=list, max_length=20)
     # Blank unless the customer puts photos there (A91).
     back: BackCoverDoc = Field(default_factory=BackCoverDoc)
+
+    @field_validator("title", "subtitle")
+    @classmethod
+    def _titles_are_one_line(cls, v: str) -> str:
+        # The editor's title fields cannot hold a line break, so this is for
+        # whatever else writes a layout: same rule as page text.
+        return one_line(v)
 
     @field_validator("template")
     @classmethod
