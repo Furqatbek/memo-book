@@ -4,7 +4,7 @@ Two short films in Uzbek, for a phone held upright (1080 × 1920):
 
 | film | file | length | what it teaches |
 |---|---|---|---|
-| `start` | `out/rspixel-tutorial-uz.mp4` | about 65 s | how to get to rspixel.uz and start a photo book |
+| `start` | `out/rspixel-tutorial-uz.mp4` | 65–70 s | how to get to rspixel.uz and start a photo book |
 | `editor` | `out/rspixel-editor-uz.mp4` | about 47 s | how to work on a page: layout, photos in and out, a new upload, a sticker |
 
 This directory is the recipe for both, so that when the editor changes a film
@@ -98,16 +98,19 @@ Not real, in both, and why:
   refused by `photos.py`.
 - **Scrolling.** Every scroll is the script moving the page for a set length
   of time, because a movement that has to end on a word cannot be left to the
-  browser's own momentum. In the editor film the tray is flicked to its end
-  with a finger drawn on it; that finger is a drawing. It is the only gesture
-  in either film that is.
+  browser's own momentum. (`record.js` can also draw a finger flicking a
+  list — `flick` — for a film that needs one. Neither does now: the editor
+  film used it to go and find its own upload at the end of the tray, until
+  the editor started scrolling there by itself.)
 - **It is a local server.** Everything responds faster than a phone on
   mobile data will see.
 
 In `start` only:
 
 - **Two waits are shown faster than they happened** — the upload (×2) and the
-  preview render (×3).
+  preview render (×3). They are real waits, so no two shoots are the same
+  length: five have run from 65.4 s to 69.8 s, the longest with a test suite
+  running beside it.
 - **Three screens are recorded in slow motion and played back at life
   speed** — book type, size, cover. They sit on frosted glass, which a
   machine with no graphics card paints at about 13 frames a second; a phone
@@ -167,24 +170,12 @@ The films read their cues from there, so the picture follows.
 
 ## Known compromises
 
-- **`start`: the cover is on screen for under a second.** On a phone-sized
-  screen the editor's single-page view overlaps the tool row above it and the
-  page strip below (the page is sized from a fixed guess at the height of the
-  toolbars, and the toolbars have outgrown the guess). Spreads do not. The
-  film opens the book to its first spread before uploading anything, which is
-  also the better view for watching pages fill — but the short hold is
-  choreography around a bug, and when the editor is fixed it can be as long
-  as it likes.
 - **`editor`: text is named and not shown.** "+ Matn" gets a gold outline and
-  a sentence, and no demonstration. A new text box is 14 pt in near-black,
-  which on a phone is six pixels high and, laid over a photograph, cannot be
-  read — so filming it would be filming something the viewer cannot see. That
-  is a fact about the editor on a phone more than about this film.
-- **`editor`: the film goes looking for its own upload.** A new photo joins
-  the END of the tray, which on a phone is below the fold; for the second
-  before that it shows at the front, processing. The narration says so and
-  the film flicks down to it. A customer who is not told sees their photo
-  appear and vanish.
+  a sentence, and no demonstration. Typing on a phone works now — the words
+  go in a field at the top of the page, and land in white where there is a
+  photo under them — so this is no longer because there was nothing to see.
+  It is because the narration gives text one sentence, and showing it needs
+  a line recorded for it.
 - **`editor`: a heart, on a travel book.** A sticker is 24 mm of page, which
   is 31 pixels of this screen. The red ones can be found on a photograph at
   that size; the aeroplane and the mountain are there and cannot.

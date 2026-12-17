@@ -58,7 +58,7 @@ module.exports = {
   },
 
   async shoot({ page, tape, BASE, PHOTOS, EXTRA, COVER, sleep, begin, at, say,
-    tap, tapAt, drag, flick, pulse, openOnCard, closeOnCard }) {
+    tap, tapAt, drag, pulse, openOnCard, closeOnCard }) {
     const strip = page.locator('#filmstrip .film-item');   // 0 is the cover, n is page n
     const cards = page.locator('#tray-grid .ph-card');
     const onPage = (n) => page.waitForFunction(
@@ -200,11 +200,19 @@ module.exports = {
         throw new Error(`expected the new photo last in the tray and unplaced; got ${state.map((p) => (p ? '✓' : '·')).join('')}`);
       }
     }
-    /* "It appears at the end of the list" — and on a phone the end of the list
-       is below the fold, so the film goes and looks. A new customer who does
-       not would see their photo flash at the front for a second and vanish. */
-    await at(L.words.oxirida - 250);
-    await flick(page, '#tray-photos', 1e6, 300);
+    /* "It appears at the end of the list" — and the editor has already gone
+       there: starting an upload scrolls the tray down to the card that is
+       about to become the photo. The first cut of this film had to do that
+       itself, with a finger drawn on the tray, because the card was shown at
+       the front of the list and the photo arrived, out of sight, at the back.
+       If this ever fails, that is what has come back — and
+       checks/uploadshow.js will be failing with it. */
+    const shown = await cards.last().evaluate((card) => {
+      const pane = document.getElementById('tray-photos').getBoundingClientRect();
+      const b = card.getBoundingClientRect();
+      return b.top >= pane.top - 1 && b.bottom <= pane.bottom + 1;
+    });
+    if (!shown) throw new Error('the new photo is in the tray but not on screen: the editor did not scroll to it');
     await painted();
     await at(L.duration_ms + 150);
     await pulse(page, cards.last(), 700);
@@ -235,8 +243,10 @@ module.exports = {
     await tap(page, heart, { settle: 200, label: 'the heart', within: ['E06', 'tanlang', 'va'] });
     await page.waitForSelector('#page-canvas .sticker.sel', { timeout: 5000 });
     await at(L.words["barmog'ingiz"] - 240);
-    // Asked for now and not when it appeared: selecting it opens a toolbar
-    // above the page, and the page — sticker and all — moves down to make room.
+    // Asked for now and not when it appeared, so that it is where the finger
+    // will find it. (Selecting it used to open a second row of tools and push
+    // the page — sticker and all — down the screen; the tools now share one
+    // row and the page stays put, but "measure late" costs nothing.)
     const [from, sheet] = await page.evaluate(() => [document.querySelector('#page-canvas .sticker.sel'),
       document.getElementById('page-canvas')].map((el) => {
       const r = el.getBoundingClientRect();
@@ -257,10 +267,13 @@ module.exports = {
     await tape.rest(350);
 
     // ---- 7. and the rest ----
-    /* Text is named and not shown, and that is a decision about the product
-       rather than about the film: a new text box is 14 pt in near-black, which
-       on this screen is six pixels high and, on a photograph, cannot be read.
-       Filming it would be filming something the viewer cannot see. */
+    /* Text is named and not shown. When this was first filmed that was a
+       fact about the product: a new text box was 14 pt in near-black, six
+       pixels high on this screen and unreadable on a photograph. It is now a
+       fact about the narration: text is typed in a field at the top of the
+       page, in white where it lands on a photo (checks/phonetext.js), and
+       could be shown — but the line that names it is one sentence long, and
+       showing it means a new line recorded, not a longer hold on this one. */
     L = await begin('E07', 300);
     say('7 text, and done');
     await at(L.words.matn - 60);

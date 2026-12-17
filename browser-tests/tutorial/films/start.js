@@ -98,16 +98,16 @@ module.exports = {
     /* The chosen cover gets a moment to be looked at, in silence — and then the
        book is opened to its first spread before anything is uploaded.
 
-       Two reasons, and the second is not flattering. The good one: when
-       auto-place runs, the viewer is watching empty pages fill rather than a
-       cover that does not change. The other: on a phone the cover view is where
-       the editor's layout is wrong — the page is sized from a fixed guess at
-       how tall the toolbars are (`100dvh - 430px`), the toolbars have outgrown
-       the guess, and the page overlaps the row of tools above it and the page
-       strip below. Spreads are narrow enough not to. So the film spends under a
-       second on the one view that shows it. That is choreography around a bug,
-       not a fix for it; when the editor is fixed this pause can be as long as
-       it likes. */
+       So that when auto-place runs, the viewer is watching empty pages fill
+       rather than a cover that does not change.
+
+       (There used to be a second reason, and the hold on the cover was kept
+       short because of it: on a phone the cover overlapped the row of tools
+       above it and the page strip below, the page having been sized from a
+       guess at how tall the toolbars were. The page is measured now —
+       checks/pagefit.js — and the cover could be held for as long as anyone
+       liked. It is still under a second because the narration has nothing to
+       say over it.) */
     await tape.rest(900);
     await tap(page, film.nth(2), { settle: 220, label: 'page 2' });
     await tape.rest(350);
