@@ -101,7 +101,17 @@ async function newBook(page) {
   const viewerNoise = watchPage(viewer, errors);
   const token = shareUrl.split('/s/')[1];
   await viewer.goto(`${BASE}/s/${token}`);
-  await viewer.waitForSelector('.share-page img, .share-note', { timeout: 20000 });
+  // The pages — or a note that is the page's last word. NOT any note: the
+  // page puts up "Loading…" in that same element before it has asked for
+  // anything, so waiting for ".share-note" returned at once and the count
+  // below raced the request. On a quiet machine the request won; with the
+  // processor busy it lost, and a working share page was reported as showing
+  // a stranger nothing.
+  await viewer.waitForFunction(() => {
+    if (document.querySelector('.share-page img')) return true;
+    const note = document.querySelector('.share-note');
+    return !!note && !/^Loading/.test(note.textContent);
+  }, undefined, { timeout: 20000 });
   const seen = await viewer.evaluate(() => ({
     images: document.querySelectorAll('.share-page img').length,
     cta: !!document.getElementById('share-cta'),
