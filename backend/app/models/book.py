@@ -14,6 +14,17 @@ JSONDoc = sa.JSON().with_variant(postgresql.JSONB(), "postgresql")
 
 class Book(Base):
     __tablename__ = "books"
+    # Both tokens are unique, under the names migrations 0013 and 0015 gave
+    # the indexes. Saying `unique=True, index=True` on the column instead
+    # asks for the same index under SQLAlchemy's own name (ix_books_…), and
+    # then the model and the database disagree about nothing but a name —
+    # which `alembic check` reports all the same, and rightly. It failed CI
+    # on every push for three months that way, and with it went the test
+    # run that comes after it.
+    __table_args__ = (
+        sa.Index("uq_books_telegram_token", "telegram_token", unique=True),
+        sa.Index("uq_books_share_token", "share_token", unique=True),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(sa.Uuid, primary_key=True, default=uuid.uuid4)
     edit_token: Mapped[str] = mapped_column(sa.String(64), unique=True, index=True)
@@ -38,7 +49,7 @@ class Book(Base):
     # edit token is all that stands between a stranger and these
     # photographs. This one can only attach a chat to a book, and expires.
     telegram_token: Mapped[str | None] = mapped_column(
-        sa.String(64), nullable=True, unique=True, index=True)
+        sa.String(64), nullable=True)
     telegram_token_expires_at: Mapped[datetime | None] = mapped_column(
         sa.DateTime(timezone=True), nullable=True)
 
@@ -47,7 +58,7 @@ class Book(Base):
     # forwarded and screenshotted, so this one must never grant edit
     # access, and revoking it must not disturb the other two.
     share_token: Mapped[str | None] = mapped_column(
-        sa.String(64), nullable=True, unique=True, index=True)
+        sa.String(64), nullable=True)
     share_created_at: Mapped[datetime | None] = mapped_column(
         sa.DateTime(timezone=True), nullable=True)
     share_view_count: Mapped[int] = mapped_column(sa.Integer, default=0)

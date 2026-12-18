@@ -31,10 +31,14 @@ from app.db.base import Base
 
 class ContributorLink(Base):
     __tablename__ = "contributor_links"
+    # Unique, under the name migration 0019 gave the index (see the note on
+    # Book for why the name is spelled out).
+    __table_args__ = (
+        sa.Index("ix_contributor_links_token", "token_sha256", unique=True),
+    )
 
     book_id: Mapped[uuid.UUID] = mapped_column(
         sa.Uuid, sa.ForeignKey("books.id", ondelete="CASCADE"),
         primary_key=True)
-    token_sha256: Mapped[str] = mapped_column(sa.String(64), unique=True,
-                                              index=True)
+    token_sha256: Mapped[str] = mapped_column(sa.String(64))
     created_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True))

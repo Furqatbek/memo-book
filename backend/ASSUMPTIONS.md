@@ -3627,3 +3627,74 @@ is known to behave, not from watching one.
   swap the layout at all when the server sends back what it was sent.
 - A book that has been ordered still lets the caret into its cover title on
   a laptop. Nothing typed there is kept.
+
+**A113 — three things the tests were not saying (2026-12-18).** Found while
+checking A112. None of it is in the product; all of it is about how the
+product gets checked.
+
+*CI had been failing since 25 September and nobody looked.* Backend CI
+(`.github/workflows/backend-ci.yml`) failed on every run from `77f0569` on:
+eight times at the lint step and then, from `6a8ccd7`, sixteen times at
+`alembic check`, the step that compares the tables the code declares with
+the tables the migrations build. The test step comes after it, so the suite
+last ran in CI at `e80502c`. Everything committed between then and now was
+checked only where it was written, against SQLite. That includes the notes
+above that say "backend suite passed": true, and of SQLite.
+
+What `alembic check` was reporting was four differences, all real and none
+of them in what the database does:
+
+- `books.telegram_token` and `books.share_token` are unique in both. The
+  migrations (0013, 0015) named the indexes `uq_books_…`; `unique=True,
+  index=True` on a column asks for the same index as `ix_books_…`.
+- `contributor_links.token_sha256`: the same, `ix_contributor_links_token`
+  (0019) against `ix_contributor_links_token_sha256`.
+- `funnel_events.properties` was created as JSON (0012) and declared JSONB.
+  It is only ever written; nothing looks inside it.
+
+The models now declare what the migrations created. There is no migration
+and nothing to run on deploy, because the live database already is what
+they say. The rule from here: an index a migration creates by name is
+declared under that name in `__table_args__`, and a push whose CI is red is
+not finished.
+
+*Five tests passed on SQLite and failed on PostgreSQL.* With the check out
+of the way the suite could be run on PostgreSQL 16 again, the way CI runs
+it: 1650 passed and 5 failed, all in `tests/test_funnel_report.py` and all
+for one reason. They recorded events for book ids made up on the spot, and
+`funnel_events.book_id` is a foreign key. SQLite does not check a foreign
+key unless asked to. The tests now make the book first. The product never
+did what they did: the endpoint records a book id only after the caller has
+shown they hold that book, and a refused row is swallowed.
+
+*Six tests had a date in them* (`tests/api/test_campaign.py`). Their
+campaign was fixed at 31 December 2026 with fourteen days to make a book,
+they read the real clock, and on 18 December — the day after the last day
+to order — they failed with nothing changed. Two more went on passing for
+the wrong reason. The campaign itself did what it was written to do
+(CR-003-7: a countdown to a date that has passed is switched off). Tests on
+the real clock now get a campaign due sixty days from today, and the
+fixed-date fixture refuses the real clock outright, so a test like these
+fails the day it is written.
+
+**Checked:** upgrade to head, `alembic check`, downgrade to base, on
+PostgreSQL 16; the whole suite on PostgreSQL and on SQLite; the one test
+that needs Ghostscript, which CI has and this machine did not until it was
+installed for the purpose; the campaign tests with the clock moved to seven
+dates between November 2026 and July 2031, and the old ones failing on
+exactly 18 December.
+
+**Not done.**
+
+- SQLite in the tests still does not check foreign keys, so the next test
+  that invents an id passes here and fails in CI. `PRAGMA foreign_keys=ON`
+  on the test engine is the cure. It was not tried: it may turn up tests
+  that only pass because nothing checks.
+- `tests/conftest.py` uses a PostgreSQL on 127.0.0.1:5432 whenever one is
+  listening, under the application's default name and password, and DROPS
+  EVERY TABLE in it before and after each test. That is how a database
+  started for the migration check took over a test run that was already
+  going. On a machine where that address is a database somebody cares
+  about, `pytest` empties it. CI names its database outright
+  (`TEST_DATABASE_URL`), so the guess could simply be removed.
+- CI runs Python 3.12; the suite was run here on 3.13.

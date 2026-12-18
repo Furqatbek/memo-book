@@ -12,6 +12,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from app.domain.events import EventType
+from app.models.book import Book
 from app.models.funnel_event import FunnelEvent
 
 TOKEN = {"X-Admin-Token": "test-admin-token"}
@@ -25,6 +26,23 @@ def _admin_token(monkeypatch):
     get_settings.cache_clear()
     yield
     get_settings.cache_clear()
+
+
+async def a_book(db) -> uuid.UUID:
+    """A book for an event to belong to.
+
+    funnel_events.book_id is a foreign key, so an event about a book is
+    about a book that exists. These tests used to make the id up on the
+    spot. SQLite does not check a foreign key unless asked to and let them
+    through; PostgreSQL, which is what production runs and what CI tests
+    on, refused every one.
+    """
+    book = Book(id=uuid.uuid4(), edit_token=uuid.uuid4().hex, page_count=16,
+                layout={}, created_at=T0, updated_at=T0,
+                expires_at=T0 + timedelta(days=30))
+    db.add(book)
+    await db.commit()
+    return book.id
 
 
 async def seed(db, event: EventType, *, session_id="s1", book_id=None,
@@ -67,7 +85,7 @@ class TestTheCountingRule:
         assert (await report(client))["site_visit"] == 6
 
     async def test_book_steps_count_distinct_books(self, client, db):
-        a, b = uuid.uuid4(), uuid.uuid4()
+        a, b = await a_book(db), await a_book(db)
         for book in (a, b):
             await seed(db, EventType.BOOK_STARTED, book_id=book)
         assert (await report(client))["book_started"] == 2
@@ -79,7 +97,7 @@ class TestTheCountingRule:
         to measure."""
         import sqlalchemy.exc
 
-        book = uuid.uuid4()
+        book = await a_book(db)
         await seed(db, EventType.BOOK_STARTED, book_id=book)
         with pytest.raises(sqlalchemy.exc.IntegrityError):
             await seed(db, EventType.BOOK_STARTED, book_id=book,
@@ -89,7 +107,7 @@ class TestTheCountingRule:
     async def test_a_repeatable_event_is_not_refused(self, db):
         """The same index must leave editor_opened alone, or a customer who
         comes back tomorrow stops being counted."""
-        book = uuid.uuid4()
+        book = await a_book(db)
         for _ in range(3):
             await seed(db, EventType.EDITOR_OPENED, book_id=book)
 
@@ -99,9 +117,9 @@ class TestTheRates:
         for i in range(10):
             await seed(db, EventType.SITE_VISIT, session_id=f"v{i}")
         for i in range(4):
-            await seed(db, EventType.BOOK_STARTED, book_id=uuid.uuid4())
+            await seed(db, EventType.BOOK_STARTED, book_id=await a_book(db))
         for i in range(1):
-            await seed(db, EventType.PAYMENT_SUCCEEDED, book_id=uuid.uuid4())
+            await seed(db, EventType.PAYMENT_SUCCEEDED, book_id=await a_book(db))
         body = await report(client)
         rates = body["conversion_rates"]
         assert body["site_visit"] == 10 and body["book_started"] == 4
@@ -122,7 +140,7 @@ class TestByCampaign:
         await seed(db, EventType.SITE_VISIT, session_id="a", campaign="new-year")
         await seed(db, EventType.SITE_VISIT, session_id="b", campaign="new-year")
         await seed(db, EventType.SITE_VISIT, session_id="c", campaign="family")
-        await seed(db, EventType.PAYMENT_SUCCEEDED, book_id=uuid.uuid4(),
+        await seed(db, EventType.PAYMENT_SUCCEEDED, book_id=await a_book(db),
                    campaign="new-year")
         body = await report(client)
         assert body["by_campaign"]["new-year"]["counts"]["site_visit"] == 2

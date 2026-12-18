@@ -15,13 +15,10 @@ import uuid
 from datetime import UTC, datetime
 
 import sqlalchemy as sa
-from sqlalchemy.dialects import postgresql
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
 from app.domain.events import REPEATABLE
-
-JSONDoc = sa.JSON().with_variant(postgresql.JSONB(), "postgresql")
 
 # Spelled out rather than interpolated so the migration and the model can
 # be compared by eye — a partial index whose predicate drifts from the enum
@@ -38,7 +35,10 @@ class FunnelEvent(Base):
     # Anonymous, from a first-party cookie. Never a customer identifier.
     session_id: Mapped[str] = mapped_column(sa.String(64), index=True)
     event_type: Mapped[str] = mapped_column(sa.String(32), index=True)
-    properties: Mapped[dict] = mapped_column(JSONDoc, default=dict)
+    # Plain JSON, not the JSONB the other document columns are: that is
+    # what migration 0012 created, nothing ever queries inside it, and
+    # saying JSONB here was a second way for `alembic check` to fail.
+    properties: Mapped[dict] = mapped_column(sa.JSON, default=dict)
     source: Mapped[str | None] = mapped_column(sa.String(128), nullable=True)
     campaign: Mapped[str | None] = mapped_column(sa.String(128), nullable=True)
     medium: Mapped[str | None] = mapped_column(sa.String(128), nullable=True)
