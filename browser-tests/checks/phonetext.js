@@ -407,6 +407,74 @@ const noBreak = (s) => typeof s === 'string' && !/[\r\n\u2028\u2029]/.test(s);
   check('both are in the saved book', kept.includes('Shu yerda') && kept.includes('Chetda'),
     JSON.stringify(kept));
 
+  /* On an iPhone a tap does not take the caret out of a field unless it lands
+     on another one: tap a button, or the bare page, and the field being typed
+     in keeps the caret, keyboard and all. Chromium moves the caret on every
+     tap, so these taps are made by hand — the events a tap sends, and nothing
+     a browser would add. `target` is a selector or a point. */
+  const tapKeepingCaret = (target) => page.evaluate((target) => {
+    const el = typeof target === 'string' ? document.querySelector(target)
+      : document.elementFromPoint(target[0], target[1]);
+    const b = el.getBoundingClientRect();
+    const [x, y] = typeof target === 'string' ? [b.left + b.width / 2, b.top + b.height / 2] : target;
+    const at = { bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y };
+    const touch = { ...at, pointerId: 7, pointerType: 'touch', isPrimary: true };
+    el.dispatchEvent(new PointerEvent('pointerdown', touch));
+    el.dispatchEvent(new PointerEvent('pointerup', touch));
+    el.dispatchEvent(new MouseEvent('click', at));
+  }, target);
+  const boxOf = (words) => page.locator('#page-canvas .textbox', { hasText: words });
+
+  console.log('WHERE A TAP DOES NOT TAKE THE CARET (AN IPHONE)');
+  check('the first text can be tapped', await tap(boxOf('Shu yerda')));
+  await settle(page);
+  s = await look(page, PHONE);
+  let open = s.shown && s.focused && s.value === 'Shu yerda';
+  await tapKeepingCaret([sheet.l + sheet.w * 0.5, sheet.t + sheet.h * 0.9]);
+  await settle(page);
+  s = await look(page, PHONE);
+  check('a tap on bare paper still puts the field away and lets go of the text',
+    open && !s.shown && !s.focused && !s.selected,
+    open ? `shown ${s.shown}, focused ${s.focused}, selected ${s.selected}` : 'the field never opened');
+
+  // Leaving the page that way, straight after a save was refused: the word
+  // typed since the last save is in the field and in nothing else.
+  check('…and tapped again', await tap(boxOf('Shu yerda')));
+  await settle(page);
+  await elsewhere(page);
+  fetched = nextFetch(page);
+  await page.keyboard.type(' 1');
+  await fetched;
+  await saved(page);
+  await settle(page);
+  s = await look(page, PHONE);
+  open = s.shown && s.focused && s.value === 'Shu yerda 1';
+  went = nextSave(page);
+  await tapKeepingCaret('#filmstrip .film-item[data-page="12"]');
+  await settle(page);
+  await went;
+  await saved(page);
+  s = await look(page, PHONE);
+  kept = await stored(page, 13);
+  check('leaving the page straight after a refused save puts the field away',
+    open && !s.shown && !s.focused, open ? `shown ${s.shown}, focused ${s.focused}` : 'the field never opened');
+  check('…and its words go with the page they were typed on', kept.includes('Shu yerda 1'),
+    JSON.stringify(kept));
+  await goTo(page, 13);
+
+  check('the second text can be tapped', await tap(boxOf('Chetda')));
+  await settle(page);
+  s = await look(page, PHONE);
+  open = s.shown && s.focused && s.value === 'Chetda';
+  await tapKeepingCaret('#sel-toolbar .btn.danger');
+  await settle(page);
+  await saved(page);
+  s = await look(page, PHONE);
+  kept = await stored(page, 13);
+  check('"Remove", pressed while the field is open, removes the text',
+    open && !s.shown && !s.focused && s.boxes === 1, open ? `shown ${s.shown}, ${s.boxes} boxes` : 'the field never opened');
+  check('…from the saved book too', kept.length === 1 && kept[0] === 'Shu yerda 1', JSON.stringify(kept));
+
   const state = await phoneCtx.storageState();
   await phoneCtx.close();
 

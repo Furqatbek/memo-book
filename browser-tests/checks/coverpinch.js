@@ -19,12 +19,17 @@ const saved = (page) => page.waitForFunction(
   await page.waitForSelector('#screen-editor.active');
 
   // type the title
-  // A memory book starts with no title, so ask for one first (A104).
+  // A memory book starts with no title, so ask for one first (A104). On a
+  // screen this narrow its words go in the typing field at the top of the
+  // page's area: the title on the cover is drawn at the size it prints, too
+  // small to type in, and only shows them arriving (A112).
   await page.click('#btn-add-title');
-  await page.waitForSelector('.cover-title', { timeout: 10000 });
-  await page.fill('.cover-title', 'Sarlavha');
-  await page.click('.cover-title');
+  await page.waitForSelector('#type-field:focus', { timeout: 10000 });
   await page.keyboard.type('Sayohat');
+  await page.waitForFunction(() => {
+    const el = document.querySelector('#page-canvas .cover-title');
+    return !!el && el.value === 'Sayohat';
+  }, undefined, { timeout: 10000 });
   await saved(page);
   // blur: tap an empty canvas corner
   const cv = await bbox(page, '#page-canvas');
@@ -54,6 +59,11 @@ const saved = (page) => page.waitForFunction(
   await saved(page);
 
   // scale via the corner dot
+  // (Still selected after the rotation, or there is no dot: a mouse that
+  // lets go of a handle over the page sends the page a click, and that click
+  // is the end of a drag — it must not let go of the title. With the typing
+  // field open it once did, A112.)
+  await page.waitForSelector('.cover-titles.sel .tb-scale', { timeout: 10000 });
   const sc = await bbox(page, '.cover-titles .tb-scale');
   await page.mouse.move(sc.x + sc.width / 2, sc.y + sc.height / 2);
   await page.mouse.down();
@@ -102,6 +112,7 @@ const saved = (page) => page.waitForFunction(
     rot: cov.title_rotation, size: cov.title_size_pt, title: cov.title }));
   console.log('placement w_mm after pinch:', plc.w_mm.toFixed(1));
   const checks = {
+    'cover titled': cov.title === 'Sayohat',
     'cover moved': cov.title_x_mm !== null && cov.title_x_mm < 70,
     'cover rotated': !!cov.title_rotation,
     'cover scaled': cov.title_size_pt !== 28,

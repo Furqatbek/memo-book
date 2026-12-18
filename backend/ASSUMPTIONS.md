@@ -3506,3 +3506,124 @@ tray holds two tiles for it — the editor's own upload card, and the server's
 pending row, which the photo list includes from the moment the upload is
 given an address. On a fast connection that is a blink. On a slow one it is
 up to three extra spinners at a time. One tile each would be better.
+
+**A112 — the cover's words: typed where they can be read, and kept.** A110
+gave page text a field of its own on small screens. The cover's title and
+subtitle were left as they were, and they were worse: the cover is drawn at
+the size it prints, and its two lines are fields ON it at that size. On a
+375px phone a 28pt title is 11px type and its subtitle under 6px, in a strip
+six pixels high that no finger lands in — and an iPhone zooms the whole page
+in when a field under 16px takes the caret, and leaves it zoomed.
+
+On a small screen (the same 860px as the stacked layout) the cover's words
+are now typed in the type bar: two fields, "Title" and "Subtitle", in 16px
+type at the top of the page's area, while the cover shows them arriving at
+their true size. "+ Title" opens them. A tap on the title opens them with
+the caret in the line that was tapped — the nearer line, not the rectangle
+the finger fell in, because the subtitle's cannot be hit. The block can be
+dragged, turned and resized while they are open. Enter, the tick, a tap on
+the bare cover, or another page puts them away; a title with no words left
+is gone when it is let go, as before. The two fields on the cover are
+read-only there, out of the tab order, and let a finger through to the
+block. On a laptop nothing changes: the title is typed on the cover.
+
+The two fields share ONE row. On a phone the one with the caret takes three
+quarters of it and the other waits beside it, a finger wide, showing how its
+line starts; a tap there and they change places. From 560px wide (a phone on
+its side, a small tablet) they are equal halves. The first version stacked
+them, full width, which read better and was wrong: 94px of fields lay over
+the top third of a phone's cover, and a title that had been moved up there —
+or put there by a cover design — was underneath them, handles and all.
+`checks/coverpinch.js` is what said so: it selects the title on a 390px
+screen and reaches for its rotate handle. One row is the height the bar
+already had for page text.
+
+Two fields rather than one for "the line you tapped": the second line is not
+on the cover to be tapped until there is a first, and is too small to tap
+when it is.
+
+**Found on the way — the first of them live on every screen:**
+
+- *The settings panel lost words.* The panel behind the cogwheel (title,
+  subtitle, font, size, colours) kept hold of the cover it opened on. A save
+  swaps the layout for the server's copy, and the panel stays open across
+  saves — it does not count as the caret being on the page — so after the
+  first pause everything typed there went into a cover that was no longer in
+  the book: the field said "Samarqand", the cover and the server said "Sam".
+  A font, a size or a colour chosen there after a save went the same way.
+  Everything in the panel now asks for the cover as it is at that moment.
+  Its fields were also 13.6px on a phone and are 16px there now; and turning
+  the title on from the panel on a phone puts the caret in the panel's own
+  title field, because the type bar would have opened underneath it.
+- *A click on the title put the caret before its first letter* (laptop):
+  click a title to add a word, and the word went in front. After the last
+  letter now, as a click on page text has always done.
+- *An iPhone does not take the caret out of a field for a tap on a button or
+  on the bare page.* Chromium does, which is why no check had seen what
+  follows from it. With the caret left where it was: "Remove title" emptied
+  the title and the type bar, closing, wrote its words back — the title
+  returned in the saved book; a tap on the bare page did nothing, because the
+  page took the caret to have just landed; the settings panel and the
+  preview opened on top of fields that still had the caret and the keyboard;
+  and leaving the page straight after a refused save dropped the words typed
+  since the last one. All but the first applied to page text too, as shipped
+  in A110. Now: when typing ends, the bar's words are put into the book only
+  if the book was replaced under them since the last keystroke — the one
+  case that was ever for — and they go to the page they were typed on,
+  whichever page is showing; a tap that began on the bare page and finds the
+  caret still in the bar lets go; and opening the panel, or leaving the
+  editor for the preview, ends the typing.
+
+  ("Began on the bare page" is the second version of that rule. The first
+  let go on any click that reached the page — and a mouse that drags a
+  handle and is released over the page sends the page a click too. Rotating
+  the title in a narrow window deselected it. `coverpinch` again.)
+
+`checks/covertype.js` is new: a phone, a phone on its side, a small phone, a
+tablet and a laptop, one book handed from each to the next,
+90 assertions. `checks/phonetext.js` gained the caret-keeping
+taps for page text (63 assertions now), and `checks/coverpinch.js`
+types its title the way a 390px screen now takes it and says so when the
+title is no longer selected after a rotation. The caret-keeping taps are
+made by hand — the events a tap sends, and nothing a browser adds — because
+Chromium cannot be asked to behave like Safari. That checks what the editor
+does about such a tap. It is not an iPhone.
+
+Each safeguard was then taken out in turn, 28 of them, and the checks run:
+every one fails, on the assertion written for it.
+
+The tablet is there for one thing: the settings panel opened while the
+fields are open. That can only happen where the tool row has room for the
+page's buttons and the title's side by side; where it has not, the title's
+tools take the row and the settings button is gone until the title is let
+go. With a catalogue of cover designs, which is one more button, there is
+room by 800px in English (not at 768px), only at the full 860px in
+Karakalpak, and at no width the fields exist at in Russian or either Uzbek.
+So the check does it in English at 820px. It first did it at 768px, which
+holds only while the catalogue is empty, and passed every time it was run
+alone; the full run, where other checks fill the catalogue first, is what
+said so.
+
+**Not checked, because it cannot be from here:** a real phone. Whether iOS
+raises its keyboard for a caret given as the finger lifts (a tap on the
+title) rather than on a click ("+ Title") is something only a phone can
+say; if it does not, the fields are open and one tap in either brings the
+keyboard. And the caret-keeping behaviour itself is written from how Safari
+is known to behave, not from watching one.
+
+**Not done.**
+
+- The bar lies over the top 44px of the page's area, as it does for page
+  text: a title moved to the very top of the cover is under it while it is
+  being typed. Enter puts the fields away and leaves the title selected.
+- Other controls are still under 16px on a phone: the font and size lists in
+  the tool row, the page-count list in the top bar. If iOS zooms for those
+  as it does for a text field, it still does.
+- After a refused save, what was drawn on the page before it still holds the
+  book that was replaced until the next redraw — the title's own "Remove
+  title", pressed in that moment, empties a cover that is no longer the
+  book's and nothing happens. Old, and it needs the same book open in two
+  places within the same second. The cure for the whole family is not to
+  swap the layout at all when the server sends back what it was sent.
+- A book that has been ordered still lets the caret into its cover title on
+  a laptop. Nothing typed there is kept.

@@ -1001,6 +1001,12 @@ img.lay-thumb { object-fit: cover; display: block; }
   text-shadow: 0 1px 10px rgba(0,0,0,.45); cursor: inherit;
 }
 .cover-titles input:focus { cursor: text; }
+/* On a small screen these fields show the cover's words and do not take
+   them — they are typed in the type bar (openCoverTypeBar() in app.js). So
+   a finger goes straight through them to the block they are in, which
+   knows a tap from a drag: a tap opens the type bar, a drag moves the
+   title. */
+.cover-titles input[readonly] { pointer-events: none; }
 /* An empty title still shows a placeholder, and that placeholder sits exactly
    where the printed title sits, in the same weight and the same size. It
    reads as text on the cover that will not go away — it fooled the person who
@@ -1299,17 +1305,27 @@ img.lay-thumb { object-fit: cover; display: block; }
     flex-direction: row; justify-content: center; gap: 8px; padding: 8px 10px;
   }
   .type-bar {
-    display: block; position: absolute; z-index: 12;
+    display: flex; gap: 6px; position: absolute; z-index: 12;
     left: 10px; right: 10px; top: 50px;          /* just under the tool row */
   }
+  /* One row. Page text has it to itself. The cover's two lines share it —
+     title on the left, subtitle on the right — and the bar is no taller for
+     that: stacked, the two fields covered the top third of a phone's cover,
+     and with it any title that had been moved up there, handles and all. */
   .type-field {
-    display: block; width: 100%; height: 44px; padding: 0 12px;
+    flex: 1 1 0; min-width: 0; height: 44px; padding: 0 12px;
     /* 16px and not a pixel less: under that, iOS zooms the whole page in
        when the field takes focus and leaves it zoomed. */
     font: inherit; font-size: 16px; color: var(--ink);
-    background: #fff; border: 2px solid var(--primary); border-radius: 10px;
+    background: #fff; border: 2px solid var(--line); border-radius: 10px;
     box-shadow: var(--sh-md); outline: none;
+    text-overflow: ellipsis;              /* the line that is not being typed */
   }
+  .type-field:focus { border-color: var(--primary); }
+  /* The settings panel is the other place the cover's words are typed, and
+     its fields were 13.6px: readable, but under the size at which an iPhone
+     zooms in. Same rule as the type field. */
+  .cfg-row input[type=text], .cfg-row select { font-size: 16px; }
   .tray-grid { grid-template-columns: repeat(auto-fill, minmax(56px, 1fr)); gap: 6px; }
   /* The sticker packs in one row, swiped sideways. Wrapped onto two they
      left the stickers themselves a single line of the tray. */
@@ -1343,6 +1359,17 @@ img.lay-thumb { object-fit: cover; display: block; }
   .layout-pop { grid-template-columns: repeat(3, 1fr); }
   .lay-thumb { width: 52px; }
   .swatch { width: 40px; height: 40px; }
+}
+
+/* The cover's two typing fields on a phone: the line being typed in takes
+   three quarters of the row, and the other waits beside it showing how it
+   starts — a tap there and they change places. From 560px (a phone on its
+   side, a small tablet) there is room for both, and they are equal halves.
+   By width alone, never by height or orientation: an in-app browser that
+   shrinks the window for the keyboard would otherwise rearrange the fields
+   as the keyboard came up. */
+@media (max-width: 559.98px) {
+  .type-field:focus { flex-grow: 3; }
 }
 
 /* Touch devices: finger-sized handles */

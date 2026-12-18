@@ -143,6 +143,11 @@ function load(key) {
 }
 
 function showScreen(name) {
+  // Typing ends where the editor is left. On a phone whose buttons do not
+  // take the caret (an iPhone) "Preview" would otherwise leave the type bar
+  // open behind the next screen, caret, keyboard and all — and still open
+  // on the way back.
+  closeTypeBar();
   for (const s of document.querySelectorAll('.screen')) s.classList.remove('active');
   $(`screen-${name}`).classList.add('active');
   clearTimeout(S.orderTimer);
@@ -1975,24 +1980,11 @@ function buildCoverTitles(cover, textColor, selected) {
   title.style.fontSize = ptSize(cover.title_size_pt);
   title.style.fontFamily = fontStack(cover.title_font);
   title.style.color = textColor;
-  /* Typing the first character, or deleting the last, changes what the
-     toolbar should offer: `+ Title` stops applying and `Title colour` starts
-     (A104). Neither was noticing, because editing in place does not redraw
-     the canvas — so a customer typed a title and the colour control for it
-     stayed missing until something else happened to re-render. */
-  const syncAffordances = (before) => {
-    if (before === coverHasTitle(cover)) return;
-    updatePageLabel();
-    renderPageTools();
-    // The title's own tools gain or lose its colour by the same rule, and
-    // the row is measured again now that what is in it has changed.
-    renderSelToolbar();
-  };
   title.addEventListener('input', () => {
     const before = coverHasTitle(cover);
     cover.title = title.value;
     markDirty();
-    syncAffordances(before);
+    coverWordsChanged(cover, before);
   });
   const subtitle = h('input', {
     class: 'cover-subtitle', value: cover.subtitle, maxlength: '200',
@@ -2005,10 +1997,22 @@ function buildCoverTitles(cover, textColor, selected) {
     const before = coverHasTitle(cover);
     cover.subtitle = subtitle.value;
     markDirty();
-    syncAffordances(before);
+    coverWordsChanged(cover, before);
   });
   for (const input of [title, subtitle]) {
     input.addEventListener('focus', () => select({ kind: 'cover' }, true));
+    /* On a small screen these two show the words and do not take them: they
+       are typed in the type bar (openCoverTypeBar). The fields are the size
+       the cover prints at, which on a phone is 11px for the title and under
+       6px for the subtitle — and an iPhone zooms the whole page in when a
+       field under 16px takes the caret. Out of the tab order as well, so
+       that a keyboard's "next field" does not land in one; the stylesheet
+       lets a finger through them to the block, which is what it means to
+       move or to open. */
+    if (compact()) {
+      input.readOnly = true;
+      input.tabIndex = -1;
+    }
   }
   /* An empty line is not shown unless the block is being edited — the same
      rule as the block itself, one level down. A cover with a title and no
@@ -2018,6 +2022,21 @@ function buildCoverTitles(cover, textColor, selected) {
      cannot delete the rest of the time (A104). */
   if ((cover.title || '').trim() || selected) titles.append(title);
   if ((cover.subtitle || '').trim() || selected) titles.append(subtitle);
+
+  /* 'title' or 'subtitle': the line whose middle a point on the screen is
+     nearer to. By distance rather than by which rectangle it falls in — the
+     block may be turned, and on a phone the subtitle is a strip six pixels
+     high that no finger lands inside. A line that is not on the cover (it is
+     empty and the block is not selected) cannot have been meant. */
+  const lineNearest = (x, y) => {
+    if (!subtitle.isConnected) return 'title';
+    if (!title.isConnected) return 'subtitle';
+    const far = (el) => {
+      const r = el.getBoundingClientRect();
+      return Math.hypot(x - (r.left + r.width / 2), y - (r.top + r.height / 2));
+    };
+    return far(subtitle) < far(title) ? 'subtitle' : 'title';
+  };
 
   // Shared drag starter — used by the block body (when not typing) and by
   // the ⠿ handle (always, even while the caret is in an input).
@@ -2053,10 +2072,20 @@ function buildCoverTitles(cover, textColor, selected) {
       window.removeEventListener('pointerup', up);
       if (moved) markDirty();
       else if (focusOnStillClick && titles.isConnected) {
+        // Which line the finger came down on — asked before `select` draws
+        // the cover again and these two are no longer the ones on it.
+        const which = lineNearest(sx, sy);
         select({ kind: 'cover' });
         // Synchronous: typing may start immediately after the tap.
+        if (compact()) { openCoverTypeBar(which); return; }
         const el = document.querySelector('.cover-title');
-        if (el) el.focus();
+        if (!el) return;
+        el.focus();
+        // After the last word, as a click on page text has always done. A
+        // field given the caret by a script starts it before the first
+        // letter: click a title to add to it, and what you typed went in
+        // front.
+        el.setSelectionRange(el.value.length, el.value.length);
       }
     };
     window.addEventListener('pointermove', move);
@@ -2335,7 +2364,20 @@ function cfgRow(label, control) {
 
 function openSettingsPop(btn) {
   if (document.querySelector('.cfg-pop')) { closeSettingsPop(); return; }
-  const cover = S.book.layout.cover;
+  /* Opening this ends any typing in the type bar. The panel lies over it and
+     has fields of its own for the same words — and on a phone whose buttons
+     do not take the caret (an iPhone), the field being typed in would keep
+     it, out of sight under the panel, with the keyboard still up. */
+  closeTypeBar();
+  /* The cover as it is NOW — asked for again by everything below that
+     changes it, and never kept. The layout is one tree and a save swaps it
+     whole for the server's copy; this panel stays open across saves, and a
+     cover kept from when it opened is, one save later, no longer part of the
+     book. Typing a title here with a pause in it lost everything after the
+     pause: the field said "Samarqand", the cover and the server said "Sam".
+     Its font, size and colours went the same way. */
+  const now = () => S.book.layout.cover;
+  const cover = now();          // for filling the panel in, and nothing else
   const pop = h('div', { class: 'cfg-pop', role: 'dialog',
                          'aria-label': t('cfg.title') });
 
@@ -2366,6 +2408,8 @@ function openSettingsPop(btn) {
   };
 
   onOff.addEventListener('change', () => {
+    const cover = now();
+    let typeHere = false;
     if (onOff.checked) {
       // Back to what THEY typed, or to an empty field — never to words we
       // chose for them. Turning this on is a request for somewhere to type,
@@ -2375,9 +2419,12 @@ function openSettingsPop(btn) {
       cover.subtitle = back.subtitle || '';
       if (!coverHasTitle(cover)) {
         // Nothing to show yet, so show the empty block and put the caret in
-        // it — the same thing `+ Title` does.
+        // it — the same thing `+ Title` does. Except on a small screen,
+        // where `+ Title` opens the type bar and the type bar is underneath
+        // this panel: there the caret goes in the panel's own title field.
         renderCanvas(true);
-        addCoverTitle();
+        if (compact()) { select({ kind: 'cover' }); typeHere = true; }
+        else addCoverTitle();
       }
     } else {
       S.titleStash = { title: cover.title, subtitle: cover.subtitle };
@@ -2389,15 +2436,16 @@ function openSettingsPop(btn) {
     syncEnabled();
     markDirty();
     renderCanvas(true);
+    if (typeHere) title.focus();
   });
 
   title.addEventListener('input', () => {
-    cover.title = title.value;
+    now().title = title.value;
     markDirty();
     renderCanvas(true);
   });
   subtitle.addEventListener('input', () => {
-    cover.subtitle = subtitle.value;
+    now().subtitle = subtitle.value;
     markDirty();
     renderCanvas(true);
   });
@@ -2410,7 +2458,7 @@ function openSettingsPop(btn) {
     }, FONT_LABELS[f]));
   }
   fontSel.addEventListener('change', () => {
-    cover.title_font = fontSel.value;
+    now().title_font = fontSel.value;
     markDirty();
     renderCanvas(true);
   });
@@ -2424,7 +2472,7 @@ function openSettingsPop(btn) {
     }, `${v} pt`));
   }
   sizeSel.addEventListener('change', () => {
-    cover.title_size_pt = Number(sizeSel.value);
+    now().title_size_pt = Number(sizeSel.value);
     markDirty();
     renderCanvas(true);
   });
@@ -2438,7 +2486,7 @@ function openSettingsPop(btn) {
            colorControl(cover.title_color
                         || (cover.photo_id ? '#ffffff' : autoTitleColor(cover.bg_color)),
                         t('tool.customColor'), (v) => {
-             cover.title_color = v;
+             now().title_color = v;
              markDirty();
              renderCanvas(true);
            })),
@@ -2451,7 +2499,7 @@ function openSettingsPop(btn) {
   pop.append(cfgRow(t('tool.coverColor'),
                     colorControl(cover.bg_color || '#ffffff',
                                  t('tool.customColor'), (v) => {
-                      cover.bg_color = v;
+                      now().bg_color = v;
                       markDirty();
                       renderCanvas(true);
                     })));
@@ -3505,10 +3553,10 @@ function deselect() {
 let shownSel = '';
 
 function renderSelToolbar() {
-  // The type bar belongs to one text box. Whatever else is selected now —
-  // or nothing, or another page — it is not typing into that one any more.
-  if (typing && !(S.sel && S.sel.kind === 'text' && S.sel.id === typing.id
-                  && S.page === typing.page)) closeTypeBar();
+  // The type bar belongs to one text box, or to the cover's title. Whatever
+  // else is selected now — or nothing, or another page — it is not typing
+  // into that any more.
+  if (typing && !typingStillSelected()) closeTypeBar();
   drawSelToolbar();
   fitTools();
   // A different thing selected starts its tools from the beginning; the same
@@ -3746,8 +3794,24 @@ function drawSelToolbar() {
 function addCoverTitle() {
   if (S.locked || S.page !== -1) return;
   select({ kind: 'cover' });
+  if (compact()) { openCoverTypeBar('title'); return; }
   const el = document.querySelector('.cover-title');
   if (el) el.focus();
+}
+
+/* Typing the first character of the cover's words, or deleting the last,
+   changes what the toolbar should offer: `+ Title` stops applying and `Title
+   colour` starts (A104). Neither was noticing, because editing in place does
+   not redraw the canvas — so a customer typed a title and the colour control
+   for it stayed missing until something else happened to re-render.
+   `before` is whether `cover` had a title before this keystroke. */
+function coverWordsChanged(cover, before) {
+  if (before === coverHasTitle(cover)) return;
+  updatePageLabel();
+  renderPageTools();
+  // The title's own tools gain or lose its colour by the same rule, and
+  // the row is measured again now that what is in it has changed.
+  renderSelToolbar();
 }
 
 /* ---------- typing ---------- */
@@ -3791,36 +3855,65 @@ function caretToEnd(el) {
    860px) so the two cannot disagree about what a small screen is. */
 const compact = () => window.matchMedia('(max-width: 860px)').matches;
 
-/* WHICH box the field is typing into: its page and its id — never the box
-   itself. The layout is one tree and it is replaced whole (by the server's
-   copy after a save, by a reload after a conflict). A box kept from before
-   such a swap is no longer part of the book: words typed into it showed in
-   the field, went nowhere, and vanished from the page at the next redraw.
-   Hence `typedBox()`, which finds it again every time. */
+/* WHAT the type bar is typing into: a text box, by its page and its id —
+   never the box itself — or the cover's title and subtitle, as { page: -1 }.
+   The layout is one tree and it is replaced whole (by the server's copy
+   after a save, by a reload after a conflict). A box kept from before such a
+   swap is no longer part of the book: words typed into it showed in the
+   field, went nowhere, and vanished from the page at the next redraw. Hence
+   `typedInto()`, which finds it again every time.
+
+   `typing.into` is what it found at the last keystroke, once there has been
+   one — kept only to be compared with what it finds when typing ends, never
+   written to. */
 let typing = null;
 
 /* True from the moment the field opens until the next press begins. See
    `bindTypeBar`. */
 let typingJustOpened = false;
 
-function typedBox() {
+/* What the last press came down on (the same listener keeps it): a click on
+   the page is only a tap on the page if it began there. */
+let pressedOn = null;
+
+const typingOnCover = () => !!typing && typing.page === -1;
+
+/* What the bar's words belong to, as the book holds it now — whichever page
+   is showing. */
+function typingTarget() {
   // (A book that has been ordered since takes no more typing.)
-  if (!typing || !S.book || S.locked || S.page !== typing.page) return null;
+  if (!typing || !S.book || S.locked) return null;
+  if (typing.page === -1) return S.book.layout.cover;
   const page = S.book.layout.pages[typing.page];
   return (page && page.texts.find((x) => x.id === typing.id)) || null;
 }
 
-function openTypeBar() {
-  const tb = S.sel && S.sel.kind === 'text' && S.page >= 0 && !S.locked
-    ? S.book.layout.pages[S.page].texts.find((x) => x.id === S.sel.id) : null;
-  if (!tb) return;
-  const field = $('type-field');
-  const label = t('tool.addText').replace('+ ', '');
-  typing = { page: S.page, id: tb.id };
-  typingJustOpened = true;
-  field.value = oneLine(tb.content);
+/* The same, for a keystroke: only while its page is the one showing. */
+function typedInto() {
+  return typing && S.page === typing.page ? typingTarget() : null;
+}
+
+/* Is the thing being typed into still the thing selected? */
+function typingStillSelected() {
+  if (!typing || !S.sel || S.page !== typing.page) return false;
+  return typing.page === -1
+    ? S.sel.kind === 'cover'
+    : S.sel.kind === 'text' && S.sel.id === typing.id;
+}
+
+/* One of the bar's two fields, made ready. The second is the cover's
+   subtitle and is put away (`null`) while page text is being typed. */
+function setTypeField(field, words, label, max) {
+  field.classList.toggle('hidden', words === null);
+  if (words === null) { field.value = ''; return; }
+  field.value = words;
+  field.maxLength = max;
   field.placeholder = label;
   field.setAttribute('aria-label', label);
+}
+
+function showTypeBar(field) {
+  typingJustOpened = true;
   $('type-bar').classList.remove('hidden');
   field.focus();
   // At the end, where the next word goes. (A field that takes focus from a
@@ -3828,36 +3921,111 @@ function openTypeBar() {
   field.setSelectionRange(field.value.length, field.value.length);
 }
 
-/* The field's words into the box they belong to; true if that changed it. */
-function putTyped(tb) {
+function openTypeBar() {
+  const tb = S.sel && S.sel.kind === 'text' && S.page >= 0 && !S.locked
+    ? S.book.layout.pages[S.page].texts.find((x) => x.id === S.sel.id) : null;
+  if (!tb) return;
+  typing = { page: S.page, id: tb.id };
+  setTypeField($('type-field'), oneLine(tb.content),
+               t('tool.addText').replace('+ ', ''), 1000);
+  setTypeField($('type-field-2'), null);
+  showTypeBar($('type-field'));
+}
+
+/* The cover's words, typed the same way and for the same reason — more
+   reason: a 28pt title on a cover drawn 176px wide is 11px type and its
+   subtitle under 6px, both in fields ON the cover, and an iPhone zooms the
+   whole page in when a field under 16px takes the caret and leaves it
+   zoomed.
+
+   Two fields, because the cover has two lines and the second is far too
+   small on a phone to be picked out with a finger — side by side in the one
+   row, so that the bar is no taller than it is for page text (editor.css
+   gives the one being typed in most of it). `which` is the one the caret
+   starts in: the line that was tapped. */
+function openCoverTypeBar(which) {
+  if (S.locked || S.page !== -1 || !S.sel || S.sel.kind !== 'cover') return;
+  const cover = S.book.layout.cover;
+  const first = $('type-field'), second = $('type-field-2');
+  if (!typingOnCover()) {
+    // (Not when it is open on the cover already — a tap on the other line
+    // only moves the caret, and must not rewrite what is being typed.)
+    // Named as the settings panel names the same two fields — "Title",
+    // "Subtitle" — rather than as the cover's own placeholders do ("Add a
+    // title"): the field that is not being typed in is a narrow one, and
+    // these are the words that fit it.
+    typing = { page: -1 };
+    setTypeField(first, oneLine(cover.title), t('cfg.titleText'), 200);
+    setTypeField(second, oneLine(cover.subtitle), t('cfg.subtitleText'), 200);
+  }
+  showTypeBar(which === 'subtitle' ? second : first);
+}
+
+/* The bar's words into what they belong to; true if that changed it. */
+function putTyped(into, onCover) {
+  if (onCover) {
+    const title = oneLine($('type-field').value).slice(0, 200);
+    const subtitle = oneLine($('type-field-2').value).slice(0, 200);
+    if ((into.title || '') === title && (into.subtitle || '') === subtitle) return false;
+    into.title = title;
+    into.subtitle = subtitle;
+    return true;
+  }
   const words = oneLine($('type-field').value).slice(0, 1000);
-  if (tb.content === words) return false;
-  tb.content = words;
+  if (into.content === words) return false;
+  into.content = words;
   return true;
 }
 
 function closeTypeBar() {
-  if (!typing && $('type-bar').classList.contains('hidden')) return;
-  // What is in the field when typing ends is what the box says. Every
-  // keystroke has already put it there — unless the book was fetched again
-  // in between (a save refused because the book changed somewhere else),
-  // which leaves the field holding words the fetched book has never seen.
+  const bar = $('type-bar');
+  if (!typing && bar.classList.contains('hidden')) return;
+  // Every keystroke has already put the field's words where they belong —
+  // in the book as it was at that keystroke. If the book has been replaced
+  // since (a save refused because the book changed somewhere else, and the
+  // book fetched again), the copy now in its place has never seen them, and
+  // they are put into it here.
+  //
+  // Only then. When what took the last keystroke is still what is in the
+  // book, anything else it says now it was made to say on purpose, after
+  // that keystroke: "Remove title" empties the title while its fields are
+  // still open — on an iPhone a tapped button does not take the caret out of
+  // them — and putting the fields' words back would undo the removal.
+  //
+  // Whichever page is showing by now: the tap that ended the typing may have
+  // been a tap on another page, and the words belong to the page they were
+  // typed on.
+  //
   // Nothing is redrawn here: this runs in the middle of whatever tap ended
   // the typing, and that tap may be the start of a drag.
-  const tb = typedBox();
+  const into = typingTarget();
+  const onCover = typingOnCover();
+  const last = typing ? typing.into : null;
   typing = null;
   typingJustOpened = false;
-  if (tb && putTyped(tb)) markDirty();
-  $('type-bar').classList.add('hidden');
-  const field = $('type-field');
-  if (document.activeElement === field) field.blur();
+  if (into && last && into !== last && putTyped(into, onCover)) markDirty();
+  bar.classList.add('hidden');
+  const a = document.activeElement;
+  if (a && bar.contains(a)) a.blur();
+}
+
+/* The words on the cover itself, as they are typed in the bar. */
+function showCoverWords(cover) {
+  const title = document.querySelector('#page-canvas .cover-title');
+  const subtitle = document.querySelector('#page-canvas .cover-subtitle');
+  // Both lines are there for as long as the block is selected, which is for
+  // as long as the bar is open on it. If one is not, draw the cover again.
+  if (!title || !subtitle) { renderCanvas(true); return; }
+  title.value = cover.title || '';
+  subtitle.value = cover.subtitle || '';
 }
 
 function bindTypeBar() {
-  const field = $('type-field');
-  field.addEventListener('input', () => {
-    const tb = typedBox();
-    if (!tb) {
+  const bar = $('type-bar');
+  const fields = [$('type-field'), $('type-field-2')];
+  const typed = () => {
+    const into = typedInto();
+    if (!into) {
       // Its box is no longer in the book: the book was replaced by a newer
       // copy that never had it. Put the field away and draw what the book
       // holds now, so the page shows no box that is not in it.
@@ -3865,20 +4033,37 @@ function bindTypeBar() {
       renderCanvas(true);
       return;
     }
-    putTyped(tb);
-    const shown = document.querySelector(`.textbox[data-id="${tb.id}"] .textbox-content`);
-    if (shown) shown.textContent = tb.content;
+    typing.into = into;       // what took this keystroke: see closeTypeBar
+    if (typingOnCover()) {
+      const before = coverHasTitle(into);
+      putTyped(into, true);
+      showCoverWords(into);
+      markDirty();
+      coverWordsChanged(into, before);
+      return;
+    }
+    putTyped(into, false);
+    const shown = document.querySelector(`.textbox[data-id="${into.id}"] .textbox-content`);
+    if (shown) shown.textContent = into.content;
     markDirty();
-  });
-  field.addEventListener('keydown', (e) => {
-    // (Not while an input method is still composing: there Enter picks the
-    // candidate, and is not ours.)
-    if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); field.blur(); }
-  });
+  };
+  for (const field of fields) {
+    field.addEventListener('input', typed);
+    field.addEventListener('keydown', (e) => {
+      // (Not while an input method is still composing: there Enter picks the
+      // candidate, and is not ours.)
+      if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); field.blur(); }
+    });
+  }
   // Done typing, however it happened: Enter, the keyboard's own "done", a tap
   // somewhere else. The box stays selected, so its font and colour are still
-  // in the tool row for the words just typed.
-  field.addEventListener('blur', closeTypeBar);
+  // in the tool row for the words just typed. From one of the cover's two
+  // fields to the other is not the end of typing: the caret has only moved,
+  // and the browser says where to.
+  bar.addEventListener('focusout', (e) => {
+    if (e.relatedTarget && bar.contains(e.relatedTarget)) return;
+    closeTypeBar();
+  });
 
   /* The tap that opens the field must not also be the tap that closes it.
 
@@ -3888,14 +4073,18 @@ function bindTypeBar() {
      whatever has it. Double-tapping the page to type there opens the field
      as the finger lifts, so that late press landed on the page and shut the
      field again before a letter could be typed: a box appeared, selected,
-     with nowhere to type into it.
+     with nowhere to type into it. (A tap on the cover's title opens it as
+     the finger lifts too.)
 
      So the press that belongs to the opening tap is told to leave the caret
      alone. It is recognised by order, not by a timer: it is the one mouse
      press that arrives after the field opened and before any new press has
      begun (a pointerdown always comes first, for a finger and for a real
      mouse alike). */
-  document.addEventListener('pointerdown', () => { typingJustOpened = false; }, true);
+  document.addEventListener('pointerdown', (e) => {
+    typingJustOpened = false;
+    pressedOn = e.target instanceof Element ? e.target : null;
+  }, true);
   document.addEventListener('mousedown', (e) => {
     if (typingJustOpened && typing) e.preventDefault();
   }, true);
@@ -4727,14 +4916,27 @@ function bind() {
     if (saved) { S.order = saved; showOrder(); }
   });
   const canvasWrap = $('canvas-wrap');
+  // Things on the page that look after selection themselves.
+  const OWN = '.placement, .textbox, .cover-frame, .cover-titles, .sticker, .rs, .tb-handle, .tb-resize, .tb-rotate, .tb-scale';
   canvasWrap.addEventListener('click', (e) => {
-    if (e.target.closest('.placement, .textbox, .cover-frame, .cover-titles, .sticker, .rs, .tb-handle, .tb-resize, .tb-rotate, .tb-scale')) {
-      return;   // interactions on elements manage selection themselves
-    }
+    if (e.target.closest(OWN)) return;
     // The canvas re-rendered during this gesture (e.g. type-anywhere just
     // created a box) — this click's target is gone; don't undo the selection.
     if (!e.target.isConnected) return;
-    if (canvasEditingFocus()) return;   // caret just landed in a text box
+    if (canvasEditingFocus()) {
+      // The caret has just landed in a text box, or in the type bar that
+      // this same tap opened: leave it there. A LATER tap on the bare page
+      // that still finds the caret in the type bar is a phone that does not
+      // take the caret out of a field for such a tap (an iPhone). It means
+      // what it means everywhere else — let go — and letting go is also what
+      // puts that phone's keyboard away.
+      //
+      // A tap ON the bare page, which is not every click that arrives here:
+      // a mouse that drags a handle and lets go over the page sends its click
+      // to the page as well, and that is the end of a drag, not a tap.
+      if (typing && !typingJustOpened && pressedOn && !pressedOn.closest(OWN)) deselect();
+      return;
+    }
     if (S.sel) { S.sel = null; renderCanvas(true); }
   });
   // "Type anywhere": double-click / double-tap adds a text box at that point.

@@ -60,7 +60,15 @@ const NEEDS = {
     + 'not a mouse click: the two faults it was extended for (words typed '
     + 'after an autosave being dropped, a double tap opening the typing '
     + 'field and shutting it) are invisible to a check that types without '
-    + 'pausing and taps with a mouse',
+    + 'pausing and taps with a mouse. Its last phone section makes taps by '
+    + 'hand that leave the caret where it is, which is what an iPhone does '
+    + 'and Chromium cannot be asked to',
+  covertype: 'nothing — a phone, a phone on its side, a tablet and a laptop, '
+    + 'one book handed from each to the next. It types the cover\'s words in '
+    + 'halves around a save (in the phone\'s typing fields and in the '
+    + 'settings panel, which used to drop everything after the first pause), '
+    + 'drags the title with a real finger while typing it, has a save '
+    + 'refused mid-word, and makes the iPhone\'s caret-keeping taps by hand',
   pricegate: 'PRICES_CONFIRMED=false (the dev server sets it true)',
   admincheck: 'ADMIN_TOKEN=dev-admin (the dev server sets this by default)',
   reviewsadmin: 'ADMIN_TOKEN=dev-admin — it serves its own review rows through a route intercept, because reaching a real one needs an order walked to delivered plus seven days, and a fixture review living in the repository is an invented review (CR-003-9)',
