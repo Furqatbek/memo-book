@@ -37,18 +37,58 @@ pytestmark = pytest.mark.usefixtures("email_on")
 
 
 TODAY = datetime(2026, 11, 1, 12, 0, tzinfo=UTC)
+PRODUCTION_DAYS = 14
+
+
+def _campaign(monkeypatch, deadline: str) -> None:
+    monkeypatch.setenv("CAMPAIGN_DEADLINE", deadline)
+    monkeypatch.setenv("CAMPAIGN_LABEL", "New Year")
+    monkeypatch.setenv("PRODUCTION_DAYS", str(PRODUCTION_DAYS))
+    monkeypatch.setenv("MONTHLY_CAPACITY", "0")
+    monkeypatch.setenv("ADMIN_TOKEN", ADMIN_TOKEN)
+    get_settings.cache_clear()
 
 
 @pytest.fixture
 def window(monkeypatch):
-    """A New Year campaign: arrive by 31 December, 14 days to make."""
-    monkeypatch.setenv("CAMPAIGN_DEADLINE", "2026-12-31")
-    monkeypatch.setenv("CAMPAIGN_LABEL", "New Year")
-    monkeypatch.setenv("PRODUCTION_DAYS", "14")
-    monkeypatch.setenv("MONTHLY_CAPACITY", "0")
-    monkeypatch.setenv("ADMIN_TOKEN", ADMIN_TOKEN)
-    get_settings.cache_clear()
+    """A New Year campaign on fixed dates: arrive by 31 December 2026, 14
+    days to make, so order by the 17th.
+
+    For a test that brings its own clock, and only for those. The endpoint,
+    the checkout and the reminder pass all read the real one, and against
+    these dates a test that goes through any of them is a test with a date
+    in it: six of them passed every day up to 17 December 2026 and failed
+    on the 18th, with nothing changed but the calendar. Those belong on
+    `open_window`.
+
+    So here the real clock is not merely unused, it is refused. A test that
+    reaches for it fails the first time it runs, which is the day it was
+    written, instead of on a morning months later.
+    """
+    def no_real_clock(now=None):
+        assert now is not None, (
+            "this test is on fixed dates and has to bring its own clock; "
+            "one that reads the real clock belongs on `open_window`")
+        return now.date()
+
+    monkeypatch.setattr(svc, "_today", no_real_clock)
+    _campaign(monkeypatch, "2026-12-31")
     yield
+    get_settings.cache_clear()
+
+
+@pytest.fixture
+def open_window(monkeypatch):
+    """The same campaign, open today whatever today is: the book has to
+    arrive sixty days from now, which leaves forty-six to order in.
+
+    For everything that goes through the real clock. The value is the
+    deadline, so a test can name the dates it expects without reading the
+    clock a second time.
+    """
+    deadline = datetime.now(UTC).date() + timedelta(days=60)
+    _campaign(monkeypatch, deadline.isoformat())
+    yield deadline
     get_settings.cache_clear()
 
 
@@ -129,17 +169,22 @@ class TestTheCountdown:
         assert body["campaign"] is None
 
     async def test_the_endpoint_carries_the_computed_numbers(
-            self, client, db, window):
+            self, client, db, open_window):
         body = (await client.get("/api/v1/campaign")).json()["campaign"]
         assert body["label"] == "New Year"
-        assert body["order_by"] == "2026-12-17"
-        assert isinstance(body["days_left"], int)
+        assert body["deadline"] == open_window.isoformat()
+        assert body["order_by"] == (
+            open_window - timedelta(days=PRODUCTION_DAYS)).isoformat()
+        # Sixty days to the deadline less fourteen to make the book. One
+        # fewer only if midnight (UTC) fell between setting the campaign
+        # up and asking about it.
+        assert body["days_left"] in (45, 46)
         assert body["open"] is True
 
 
 class TestThePlacesCounterIsRealOrAbsent:
     async def test_with_no_ceiling_there_is_no_number(self, client, db,
-                                                      window):
+                                                      open_window):
         """The important one. Not zero, not null, not "limited places" —
         the keys are simply not there, so a client cannot render a figure
         nobody computed."""
@@ -149,7 +194,7 @@ class TestThePlacesCounterIsRealOrAbsent:
         assert body["sold_out"] is False
 
     async def test_with_a_ceiling_it_counts_orders_actually_paid_for(
-            self, client, db, window, monkeypatch):
+            self, client, db, open_window, monkeypatch):
         monkeypatch.setenv("MONTHLY_CAPACITY", "3")
         get_settings.cache_clear()
 
@@ -189,8 +234,8 @@ class TestThePlacesCounterIsRealOrAbsent:
         assert OrderStatus.SHIPPED.value not in svc.TAKEN_STATUSES
         assert OrderStatus.DELIVERED.value not in svc.TAKEN_STATUSES
 
-    async def test_it_never_goes_below_zero(self, db, window, monkeypatch,
-                                            client):
+    async def test_it_never_goes_below_zero(self, db, open_window,
+                                            monkeypatch, client):
         """The ceiling is lowered AFTER the orders exist, which is what
         happens when the printer revises their number mid-campaign. The
         counter must read zero, not minus one."""
@@ -210,7 +255,7 @@ class TestFullMeansClosed:
     """A counter that reaches zero and keeps selling is a lie told slowly."""
 
     async def test_checkout_is_refused_when_the_places_are_gone(
-            self, client, db, window, monkeypatch):
+            self, client, db, open_window, monkeypatch):
         monkeypatch.setenv("MONTHLY_CAPACITY", "1")
         get_settings.cache_clear()
         ref = await an_order(client, db)
@@ -228,13 +273,13 @@ class TestFullMeansClosed:
         assert "charged" in body["message"]
 
     async def test_with_no_ceiling_nothing_is_ever_refused(
-            self, client, db, window):
+            self, client, db, open_window):
         book_id, headers = await ready_book(client, db)
         resp = await do_checkout(client, book_id, headers)
         assert resp.status_code == 201
 
     async def test_an_order_already_placed_keeps_its_place(
-            self, client, db, window, monkeypatch):
+            self, client, db, open_window, monkeypatch):
         """Somebody who paid before the ceiling was reached is not thrown
         out of the queue by somebody else's order."""
         monkeypatch.setenv("MONTHLY_CAPACITY", "1")
@@ -275,7 +320,8 @@ class TestTheReminderCarriesTheCountdown:
         finally:
             get_settings.cache_clear()
 
-    async def test_a_real_reminder_carries_it(self, client, db, window):
+    async def test_a_real_reminder_carries_it(self, client, db,
+                                              open_window):
         """End to end: the line has to reach the message, not just the
         function that builds it."""
         from app.models.outbox import OutboxMessage
