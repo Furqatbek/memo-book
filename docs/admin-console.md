@@ -47,6 +47,43 @@ it twice is safe — it will not print the book twice.
 > the transfer; you just do it while the files are already being made, and
 > **Cancel order** is how you undo one that never paid.
 
+### When Riki Pay confirms it for you
+
+If Riki Pay is connected (deployment guide, Step 6), some customers are
+shown a card and an exact amount that Riki Pay watches. Their orders carry
+one more line under the receipt, and it is one of these:
+
+- **✓ Riki Pay confirmed the transfer · time · amount. No need to look for
+  it in the bank.** The money came. If orders wait for payment, this one has
+  already moved to paid by itself. In the trust-first pilot it was being
+  made anyway, and this is your bank check done for you. The Telegram chat
+  got "✅ Transfer received" at the same moment.
+- **Riki Pay is waiting for … until …** The customer has the card and the
+  amount in front of them. Nothing to do.
+- **The last request ended without a payment.** The time ran out. The
+  customer can ask for a new one on their order page. If they say they paid,
+  look in the bank and confirm by hand: a transfer made after the time ran
+  out is not recognised.
+- **Riki Pay did not give this customer a payment to make.** It was down, or
+  it refused. They were shown your plain card; confirm by hand, as before.
+- **Riki Pay saw … arrive — … Nothing was changed.** Money came when the
+  order was not waiting for it: you had already confirmed it by hand, or
+  cancelled it, or sent it to the printer, or its price had changed. It is
+  recorded, and Telegram gets a "needs attention" message once. Look in the
+  bank. The same money you already saw: nothing to do. A second transfer:
+  refund one.
+
+Confirming by hand, cancelling, or sending an order to the printer closes
+whatever request was still open, so nobody is asked for money you have
+already settled. For the same reason the plain card and the receipt box now
+leave the customer's page as soon as you press **The transfer arrived**.
+They used to stay until the order went to the printer.
+
+A Riki Pay row in the attention panel means the last customer could not be
+given a payment to make. Nothing is lost — they saw the plain card — but if
+the row stays, open Riki Pay's own panel: is the subscription paid, and is
+its Telegram account still connected?
+
 ### Handing it to the printer
 
 Once the files exist you get **Interior PDF** and **Cover PDF** links, good

@@ -70,6 +70,17 @@ def main() -> None:
     os.environ.setdefault("RATE_LIMIT_ADMIN_PER_MIN", "1000")
     # Dev sells happily at placeholder prices — there is no money here (A74).
     os.environ.setdefault("PRICES_CONFIRMED", "true")
+    # Riki Pay (A114), pointed at a STAND-IN the browser check starts on this
+    # port — never at the real service, and with a key that opens nothing.
+    # RIKIPAY_LIVE stays false, so it is offered to exactly one phone number:
+    # the one that check orders with. Every other check, and anybody clicking
+    # around by hand, keeps the manual card exactly as before. With nothing
+    # listening on the port an order from that number is told "unavailable"
+    # and shown the manual card too — which is the outage path, for free.
+    os.environ.setdefault("RIKIPAY_API_URL", "http://127.0.0.1:9433")
+    os.environ.setdefault("RIKIPAY_SHOP_ID", "7")
+    os.environ.setdefault("RIKIPAY_SHOP_KEY", "dev-rikipay-key")
+    os.environ.setdefault("RIKIPAY_TEST_PHONES", "+998935550177")
 
     import threading
 
@@ -122,6 +133,15 @@ def main() -> None:
 
     import app.main  # noqa: F401 — imports every model so create_all sees them
     from app.db.base import Base
+    from app.services import rikipay
+
+    # After Riki Pay fails to answer, the server leaves it alone for two
+    # minutes before asking again, and shows the manual card meanwhile. The
+    # browser check walks through exactly that — outage, then recovery — and
+    # two minutes of standing still per run is two minutes nobody would
+    # spend, so the check would get skipped. A few seconds here, in dev
+    # only; the real figure is held by tests/api/test_rikipay.py.
+    rikipay.RETRY_AFTER_FAILURE_S = 4
 
     async def create_schema() -> None:
         engine = create_async_engine(settings.database_url)

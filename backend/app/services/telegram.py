@@ -356,6 +356,43 @@ def send_receipt_notification(payload: dict) -> None:
     _post_telegram(build_receipt_message(payload))
 
 
+def build_transfer_message(payload: dict) -> str:
+    """Riki Pay saw the customer's transfer arrive (A114).
+
+    Good news, and said as such — but it earns its place in this chat for a
+    practical reason: it is the one transfer the operator does NOT have to
+    go and find in the bank. Reference and money only, like everything else
+    sent here (A76).
+
+    Both amounts when they differ. Riki Pay tells equal prices apart by
+    adding a soʼm or two, and an operator who sees 299 001 arrive for a
+    299 000 order should not have to wonder.
+    """
+    price = int(payload.get("amount_minor") or 0)
+    paid = int(payload.get("paid_minor") or price)
+    currency = payload.get("currency", "UZS")
+    amount = f"Amount: {format_amount(paid)} {currency}"
+    if paid != price:
+        amount += (f" (the order is {format_amount(price)} — the extra is "
+                   "how Riki Pay tells this transfer from the others)")
+    lines = [f"✅ Transfer received for {payload['human_ref']}", amount,
+             "Confirmed by Riki Pay"
+             + (f", payment {payload['payment_id']}"
+                if payload.get("payment_id") else "") + "."]
+    if payload.get("status") == "pending_payment":
+        lines.append("The order is now paid and its print files are being "
+                     "made.")
+    else:
+        lines.append("No need to look for this one in the bank.")
+    return "\n".join(lines)
+
+
+def send_transfer_notification(payload: dict) -> None:
+    """No buttons, for the reason the receipt message has none: there is
+    nothing to press. The order moves on by itself."""
+    _post_telegram(build_transfer_message(payload))
+
+
 def build_attention_message(payload: dict) -> str:
     """Short, and free of customer PII: the operator opens the console to see
     the rest, and unlike this chat the console is authenticated (A76)."""

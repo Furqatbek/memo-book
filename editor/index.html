@@ -6,7 +6,7 @@
   <meta name="robots" content="noindex">
   <title>RS Pixel — Book editor</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='5' y='4' width='22' height='24' rx='3' fill='%232456d6'/%3E%3Crect x='9' y='9' width='14' height='9' rx='1.5' fill='white' opacity='.92'/%3E%3Crect x='9' y='21' width='10' height='2.5' rx='1.25' fill='white' opacity='.7'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="editor.css?v=20261218a">
+  <link rel="stylesheet" href="editor.css?v=20261218b">
   <script src="config.js?v=20260826"></script>
 </head>
 <body>
@@ -420,6 +420,48 @@
                data-i18n="order.fileCover"></a>
           </div>
         </div>
+        <!-- Riki Pay (A114). The same transfer to the same kind of card —
+             but the amount is exact, sometimes a soʼm or two above the
+             price, because the amount is how the transfer is recognised;
+             and it has a time limit. So this block says three things the
+             plain card below does not: exactly how much, how long, and
+             that the page will find out by itself. When Riki Pay has
+             nothing to show, this stays hidden and the plain card is what
+             the customer sees, as before. -->
+        <div id="or-payauto" class="pay-wrap hidden" aria-live="polite">
+          <b data-i18n="order.payTitle"></b>
+          <p id="pa-preparing" class="pay-note hidden" data-i18n="pay.preparing"></p>
+          <div id="pa-open" class="pa-open hidden">
+            <div class="pa-amount">
+              <span class="pa-label" data-i18n="pay.exactLabel"></span>
+              <b id="pa-amount" class="pa-sum"></b>
+              <button id="pa-copy-amount" class="btn small" type="button"
+                      data-i18n="pay.copyAmount"></button>
+            </div>
+            <p id="pa-extra" class="pay-note pa-extra hidden"></p>
+            <div class="bank-card">
+              <div class="bank-top"><span class="bank-chip"></span><span class="bank-brand">RS Pixel</span></div>
+              <div id="pa-number" class="bank-number"></div>
+              <div class="bank-holder" id="pa-holder"></div>
+            </div>
+            <button id="pa-copy-card" class="btn small" type="button"
+                    data-i18n="order.copyCard"></button>
+            <p id="pa-timer" class="pa-timer hidden"></p>
+            <p class="pay-note" data-i18n="pay.autoNote"></p>
+            <p class="pay-note pa-quiet" data-i18n="pay.sentNote"></p>
+          </div>
+          <div id="pa-expired" class="pa-expired hidden">
+            <p class="pay-note" data-i18n="pay.expired"></p>
+            <p class="pay-note pa-quiet" data-i18n="pay.sentNote"></p>
+            <button id="pa-again" class="btn primary" type="button"
+                    data-i18n="pay.again"></button>
+          </div>
+        </div>
+        <!-- Said as its own line because in the trust-first pilot the
+             timeline cannot say it: the order has been "paid" since the
+             moment it was placed. -->
+        <p id="or-confirmed" class="pa-confirmed hidden" role="status"
+           data-i18n="pay.confirmed"></p>
         <div id="or-paycard" class="pay-wrap hidden">
           <b data-i18n="order.payTitle"></b>
           <div class="bank-card">
@@ -454,6 +496,6 @@
     </div>
   </section>
 
-  <script type="module" src="js/app.js?v=20261218a"></script>
+  <script type="module" src="js/app.js?v=20261218b"></script>
 </body>
 </html>

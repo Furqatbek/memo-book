@@ -1477,7 +1477,12 @@ a.brand:hover { color: var(--primary); }
 /* Card-transfer payment block: a bank-card look for the number to pay to,
    on a soft highlight so the instruction is impossible to miss. */
 .pay-wrap {
-  display: grid; gap: 10px; justify-items: start; margin: 16px 0;
+  /* One column that is exactly as wide as the block and no wider. Left to
+     size itself, the column grows to fit the widest thing in it — the card
+     number, on one line — and on a narrow phone that is wider than the
+     screen. */
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px;
+  justify-items: start; margin: 16px 0;
   background: #eef4ff; border: 1px solid #c9d8f8; border-radius: var(--radius);
   padding: 16px;
 }
@@ -1505,7 +1510,14 @@ a.brand:hover { color: var(--primary); }
 .bank-brand { font-weight: 700; letter-spacing: .4px; opacity: .92; }
 .bank-number {
   font-family: 'Courier New', ui-monospace, monospace; font-weight: 700;
-  font-size: clamp(1.05rem, 5.4vw, 1.35rem); letter-spacing: 2px;
+  /* Sixteen digits in four groups stay on ONE line, from a 320px phone up:
+     a card number broken in two is read as two numbers. The size follows
+     the screen because the card does. It was 5.4vw, which makes the number
+     wider than the card on phones narrower than about 410px — nearly all
+     of them — so the last group dropped to a line of its own. */
+  font-size: clamp(.84rem, 4.3vw, 1.3rem);
+  letter-spacing: clamp(1px, .45vw, 2px);
+  white-space: nowrap;
   text-shadow: 0 1px 2px rgba(0,0,0,.3); word-spacing: 4px;
 }
 .bank-holder {
@@ -1513,6 +1525,46 @@ a.brand:hover { color: var(--primary); }
   opacity: .88; min-height: 1em;
 }
 .pay-note { max-width: 52ch; }
+/* Riki Pay (A114). The amount is the instruction here — one soʼm out and
+   the transfer is not recognised — so it is the largest thing in the block
+   and has its own copy button. */
+.pa-open, .pa-expired {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px;
+  justify-items: start; width: 100%;
+}
+.pa-amount {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px;
+  width: 100%;
+}
+.pa-label { color: var(--ink); flex-basis: 100%; }
+.pa-sum {
+  font-size: clamp(1.5rem, 7.4vw, 2rem); line-height: 1.15;
+  font-variant-numeric: tabular-nums; letter-spacing: .2px;
+  overflow-wrap: anywhere;
+}
+.pa-extra, .pa-quiet { font-size: .92rem; }
+.pa-quiet { color: var(--muted, #5b6472); }
+.pa-timer {
+  margin: 0; padding: 6px 12px; border-radius: 999px;
+  background: #fff; border: 1px solid #c9d8f8;
+  font-variant-numeric: tabular-nums; font-weight: 600;
+}
+.pa-timer.low { border-color: #e2a54a; background: #fff7e8; }
+/* "We have received your transfer": the sentence the customer came back to
+   this page to read. A notice in its own right, where the card was — not a
+   footnote under it. */
+.pa-confirmed {
+  margin: 16px 0; padding: 14px 16px; border-radius: var(--radius-lg);
+  background: #edf8f0; border: 1px solid #bfe3ca; color: #14653a;
+  font-weight: 600; line-height: 1.4; box-shadow: var(--sh-sm);
+}
+/* The buttons in the two payment blocks are what a thumb is aimed at while
+   the other hand holds a banking app open: thumb-sized, and allowed to wrap
+   in the languages where the words are long. */
+#screen-order .pay-wrap .btn {
+  min-height: 42px; padding: 9px 16px; font-size: .95rem;
+  white-space: normal; max-width: 100%; text-align: center;
+}
 .tray-actions { display: flex; gap: 6px; flex-wrap: wrap; }
 .ph-card.picked { outline: 3px solid var(--primary); outline-offset: -3px; }
 .ph-card.picked::after {

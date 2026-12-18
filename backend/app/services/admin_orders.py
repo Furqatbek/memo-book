@@ -26,7 +26,10 @@ from app.domain.states import EFFECTS_ON_ENTER, ORDER_TRANSITIONS, Effect, Order
 from app.models.book import Book
 from app.models.order import Order, OrderEvent
 from app.models.payment import PdfArtifact
-from app.services.orders import apply_transition, cancel_order, normalize_phone
+from app.services import rikipay
+from app.services.orders import (PAY_CARD_STATUSES, apply_transition,
+                                 cancel_order, normalize_phone,
+                                 outstanding_given)
 from app.services.payments import mark_paid
 
 # How long a print-file link the operator opens stays good. Long enough to
@@ -101,7 +104,10 @@ def _next_statuses(order: Order) -> list[str]:
     return next_statuses_for(order.status)
 
 
-def serialize_row(row: OrderRow) -> dict:
+def serialize_row(row: OrderRow, *, transfer_confirmed: bool = False) -> dict:
+    """`transfer_confirmed`: Riki Pay has confirmed this order's transfer
+    (A114). The caller looks that up — for a page of orders in one query —
+    because it is not on the order row."""
     order, book = row.order, row.book
     return {
         "human_ref": order.human_ref,
@@ -115,7 +121,11 @@ def serialize_row(row: OrderRow) -> dict:
         "created_at": order.created_at,
         "paid_at": order.paid_at,
         "next_statuses": _next_statuses(order),
-        "awaiting_payment_check": order.status in UNVERIFIED_STATUSES,
+        # Does somebody still have to find this order's money in the bank?
+        # The same rule the customer's page follows for showing the card
+        # (`orders.outstanding_given`): not once it was confirmed here by
+        # hand, and not once Riki Pay confirmed it.
+        "awaiting_payment_check": outstanding_given(order, transfer_confirmed),
     }
 
 
@@ -142,7 +152,11 @@ async def list_orders(session: AsyncSession, *, status: str | None = None,
                            .like(f"%{digits}%"))
         stmt = stmt.where(or_(*clauses))
     rows = (await session.execute(stmt)).all()
-    return [serialize_row(OrderRow(order=o, book=b)) for o, b in rows]
+    confirmed = await rikipay.confirmed_order_ids(session,
+                                                  [o for o, _ in rows])
+    return [serialize_row(OrderRow(order=o, book=b),
+                          transfer_confirmed=o.id in confirmed)
+            for o, b in rows]
 
 
 async def _load(session: AsyncSession, human_ref: str) -> OrderRow:
@@ -191,8 +205,16 @@ async def order_detail(session: AsyncSession, human_ref: str) -> dict:
         select(PdfArtifact).where(PdfArtifact.order_id == order.id)
     )).scalars()
 
+    transfer = await rikipay.admin_view(session, order)
+
     return {
-        **serialize_row(row),
+        **serialize_row(row, transfer_confirmed=bool(
+            transfer and transfer["confirmed_at"])),
+        # What Riki Pay did for this order (A114): whether it confirmed the
+        # transfer, for how much, and every request it was asked for. None
+        # when it never had anything to do with the order, so the console
+        # says nothing rather than "none".
+        "transfer": transfer,
         "customer_address": order.customer_address,
         "customer_email": order.customer_email,
         "provider": order.provider,
@@ -339,9 +361,17 @@ async def confirm_payment(session: AsyncSession, human_ref: str,
         raise DomainError(ErrorCode.ILLEGAL_TRANSITION,
                           f"cannot confirm payment on a {order.status} order",
                           {"order_status": order.status})
+    # The money has been seen by a person, so the order stops asking for it
+    # through Riki Pay too: whatever request is open is closed in the same
+    # transaction as the payment, and Riki Pay is told afterwards (A114).
+    # Otherwise the customer would go on being shown a card and a clock for
+    # a transfer that has just been confirmed.
+    released = await rikipay.release(
+        session, order, "the transfer was confirmed by hand")
     await mark_paid(session, order,
                     note=note or "card transfer confirmed in the admin console",
                     provider="card-transfer", txn_id=None)
+    await rikipay.cancel_remote(released)
     return {**await order_detail(session, human_ref), "already": False}
 
 
@@ -388,7 +418,13 @@ async def set_status(session: AsyncSession, human_ref: str, target: str,
     await production_updates.notify(session, order, target,
                                     photo_url=photo_key, note=customer_note,
                                     eta=eta)
+    # Sending an order on is the operator saying the money is settled. From
+    # here the customer is shown no card, so no request for money may stay
+    # open behind their back either (A114).
+    released = ([] if target in PAY_CARD_STATUSES else await rikipay.release(
+        session, order, f"the order moved on to {target.replace('_', ' ')}"))
     await session.commit()
+    await rikipay.cancel_remote(released)
     return await order_detail(session, human_ref)
 
 

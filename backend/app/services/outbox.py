@@ -19,6 +19,7 @@ from app.services.telegram import (
     send_attention_alert,
     send_production_notification,
     send_receipt_notification,
+    send_transfer_notification,
 )
 
 log = structlog.get_logger()
@@ -27,6 +28,10 @@ TOPIC_ORDER_RENDERED = "order.rendered"
 TOPIC_BOOK_REMINDER = "book.reminder"
 TOPIC_ORDER_ATTENTION = "order.attention"
 TOPIC_ORDER_RECEIPT = "order.receipt"
+# Riki Pay confirmed a customer's card transfer (A114). Its own topic, not
+# an "attention" alert: nothing is wrong and nobody has to do anything —
+# which is the whole message.
+TOPIC_ORDER_TRANSFER = "order.transfer"
 # The same reminder, down the channel people in this market actually read
 # (Change 2). A separate topic rather than a flag in the payload so the
 # dispatch table stays the place you look to see what can be sent.
@@ -116,6 +121,7 @@ HANDLERS: dict[str, Callable[[dict], None]] = {
     TOPIC_FLIP_VIDEO_TG: _send_flip_video,
     TOPIC_ORDER_ATTENTION: send_attention_alert,
     TOPIC_ORDER_RECEIPT: send_receipt_notification,
+    TOPIC_ORDER_TRANSFER: send_transfer_notification,
 }
 
 
@@ -206,6 +212,25 @@ def receipt_payload(order) -> dict:
         "receipt_key": order.receipt_key,
         "receipt_content_type": order.receipt_content_type,
         "receipt_bytes": order.receipt_bytes,
+    }
+
+
+def transfer_payload(order, attempt) -> dict:
+    """Thin, like the two above and for the same reason (A76): the
+    reference, the money, and Riki Pay's own number for the payment — which
+    is what the operator would search for in Riki Pay's panel. No customer.
+
+    `status` is the order's as this is written, BEFORE the payment moves
+    it: the message says different things for an order that was waiting to
+    start and one that was already being made.
+    """
+    return {
+        "human_ref": order.human_ref,
+        "status": order.status,
+        "amount_minor": order.amount_minor,
+        "paid_minor": attempt.amount_minor,
+        "currency": order.currency,
+        "payment_id": attempt.provider_payment_id,
     }
 
 

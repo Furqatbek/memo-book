@@ -53,6 +53,8 @@ from app.models.outbox import OutboxMessage, OutboxStatus
 UNDELIVERED_MEANING = {
     "order.rendered": "the printer was never sent this order's files",
     "order.attention": "an alert about this order never reached you",
+    "order.transfer": "the note that Riki Pay confirmed this order's "
+                      "transfer never reached you",
     "book.reminder": "a reminder email to the customer was never sent",
 }
 
@@ -140,6 +142,11 @@ async def needs_attention(session: AsyncSession,
         })
 
     items.extend(await _silenced_customers(session))
+    # Riki Pay failing is silent by design — the customer is simply shown
+    # the manual card — so this is the only place it is ever said (A114).
+    from app.services import rikipay
+
+    items.extend(await rikipay.trouble(session, now))
     items.extend(_configuration_gaps())
     return {"count": len(items), "items": items}
 
@@ -256,6 +263,22 @@ def _configuration_gaps() -> list[dict]:
                       "order except from you.",
             "action": "Set TELEGRAM_BOT_USERNAME to the bot's @name without "
                       "the @, in deploy/.env, and restart.",
+        })
+
+    from app.payments import rikipay as rikipay_api
+
+    riki = rikipay_api.config_problem()
+    if riki is not None:
+        gaps.append({
+            "kind": "config",
+            "human_ref": None,
+            "status": None,
+            "customer_name": None,
+            "summary": riki[0],
+            "detail": "Nothing is broken for customers: they are shown the "
+                      "card to transfer to and you confirm by hand, as "
+                      "before.",
+            "action": riki[1],
         })
 
     if not settings.prices_confirmed:

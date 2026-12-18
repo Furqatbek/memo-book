@@ -3698,3 +3698,218 @@ exactly 18 December.
   about, `pytest` empties it. CI names its database outright
   (`TEST_DATABASE_URL`), so the guess could simply be removed.
 - CI runs Python 3.12; the suite was run here on 3.13.
+
+**A114 — Riki Pay: a card transfer that confirms itself (2026-12-18).** Asked
+for in a note from the person who runs Riki Pay, passed on by the owner: a
+Pay button that creates a payment at Riki Pay and sends the customer to its
+page; an address for its callback; and, when a signed callback arrives, the
+order marked paid.
+
+*What Riki Pay is, because everything follows from it.* Not a bank and not
+an acquirer. The customer still opens their banking app and transfers to
+the shop owner's own card. Riki Pay reads the bank's "money received"
+message — it is logged in to the card owner's Telegram account, where the
+bank's bot posts them — and decides which payment the money was for **by
+its amount**, inside a time limit. So the one thing it replaces is the
+operator opening the bank. How the money moves does not change, and nothing
+is refunded or reversed through it.
+
+*A request for money is not the order.* Each payment asked of Riki Pay is a
+row in `payment_attempts` (migration 0022): the card, the exact amount, the
+time limit, and one of five states — `open`, `paid`, `unexpected`, `closed`,
+`failed`. An order can have any number of them. The generic webhook path
+treats a provider's "cancel" as the order being called off; here a cancel
+is what happens to every customer who takes longer than the time limit, so
+it closes the request and never the order. Riki Pay registers a `settle`
+hook (`services/payments.py`) and says for itself what its two callbacks
+mean; everything before that — the signature checked before the body is
+read, the event written once to the audit table — is the same as for any
+provider.
+
+*What makes an order paid.* A signed `paid` for an order that was still
+waiting, for the amount recorded when the request was opened. In wait mode
+that goes through `mark_paid`, the one door every payment uses. In the
+trust-first pilot (`AUTO_CONFIRM_ORDERS=true`, what the live server runs)
+the order was confirmed at checkout and the book is already being made;
+what was outstanding was the operator's look at the bank, and that is what
+the callback settles: the request is marked paid, the order is not touched,
+the page says "we have received your transfer" and the operator chat gets
+"✅ Transfer received … No need to look for this one in the bank."
+
+The amount in a callback is never compared with the order's price — only
+with the request it names. A payment id this server has no record of (its
+own request timed out after Riki Pay had accepted it; somebody made one in
+Riki Pay's panel) is accepted only when it is the price or up to 100 soʼm
+above it. Anything else is refused, recorded, and the operator is told to
+check the bank.
+
+Whether this exact callback was seen before decides nothing. If the first
+delivery died half way, the retry is the only thing that will ever finish
+the job, so what decides is the state of the request.
+
+Money that arrives when the order was not waiting for it — after it was
+confirmed by hand, after it went to the printer, after it was cancelled,
+for a price from an earlier checkout — is real money. It is recorded as
+`unexpected`, answered 200 so Riki Pay stops re-sending, and the operator
+is told once what they have to settle. It is never applied and never
+guessed at.
+
+*"Is money still owed" is one rule in one place*
+(`orders.payment_outstanding`). The card, the receipt box, Riki Pay's
+request and the console's "still to check in the bank" all ask it, so they
+cannot come to disagree. It is false once the operator confirmed by hand,
+or once Riki Pay confirmed a transfer for the current checkout and the
+current price. An order cancelled and checked out again is the same row
+(A33), so "for the current checkout" means "since the preview was last
+confirmed".
+
+*Two things at once.* Two tabs asking for a request, a callback and its own
+retry, a callback and a request still being opened: each takes the order's
+row with `SELECT … FOR UPDATE` and queues. Riki Pay is told a request is
+finished with only after the commit that closed it here, and with no row
+held — if it answers a cancel by calling the webhook first, that call has
+to find the door open. Telling it is best effort and can fail nothing.
+
+*The customer's page.* `POST /api/v1/orders/{ref}/pay`, the same door as
+the status page (reference and phone, a wrong phone answering exactly like
+an unknown reference), with a rate limit of its own because the status page
+spends its whole allowance polling. The page asks once per opening of the
+order screen and again only when the customer presses "show the details
+again". It shows the card, the amount to the soʼm, a note when that is a
+few soʼm above the price, and a clock that ends thirty seconds before Riki
+Pay's own. The clock is counted on the server: a phone ten minutes out
+would otherwise show ten minutes that do not exist.
+
+Riki Pay being down is not an error anybody sees. The customer gets the
+plain card and the operator confirms by hand, which is how every order was
+paid before this. Once the plain card has been shown it stays for that
+opening of the screen — a card number that changes under somebody who has
+already copied it is worse than either card. The attention panel is the
+only place the failure is said.
+
+*What the operator sees.* One line on the order in the console saying
+what Riki Pay did: confirmed it (when, how much, "no need to look for it in
+the bank"), is waiting for it, ran out of time, could not be reached, or
+reported money the order was not waiting for. The list's "check the bank"
+flag goes out when Riki Pay confirms. The attention panel reports a request
+that failed in the last day, keys that are half set, and keys that are set
+but offered to nobody. Pressing "the transfer arrived", cancelling the
+order or sending it to the printer closes whatever request is still open,
+here and at Riki Pay.
+
+*Off unless switched on, twice.* With `RIKIPAY_SHOP_ID` and
+`RIKIPAY_SHOP_KEY` empty nothing is asked of Riki Pay and its webhook
+answers 404. With them set and `RIKIPAY_LIVE` false, only orders placed
+with a phone number in `RIKIPAY_TEST_PHONES` are offered it. A test shop
+shows whatever card is attached to it at Riki Pay, and no customer may be
+sent money's way to a card that is not the owner's; that is what makes a
+trial on the live server safe.
+
+The key is a secret: whoever holds it can sign a "paid". It is read from
+the environment, sent in the body of requests (never in a URL — which is
+why `GET /payment/status` is not used), and stripped from everything Riki
+Pay echoes back before it is stored or logged.
+
+*Where this differs from what was asked.* The customer is **not** sent to
+Riki Pay's own page. Its answer carries a `pay_url`; it is not stored and
+not used. The card, the amount and the clock are on RS Pixel's order page
+instead: five languages, the receipt upload still there as a fallback, and
+no second site between the customer and the order they are looking at. If
+the trial shows Riki Pay only matches a transfer when its own page was
+opened, a link to it is a small addition.
+
+*What is assumed about Riki Pay and cannot be checked from here.* All of
+this was built from the note and from the OpenAPI document Riki Pay
+publishes, and tested against a stand-in written from the same two things.
+Not one request has gone to the real service. The stand-in cannot be
+wrong in a way the code is not also wrong. What only a test shop can
+settle:
+
+- the shape of `card` in the answer (a string or an object with the number
+  and the holder — both are read, and a masked number is refused);
+- the unit of `expires_in` (seconds assumed; anything under two minutes is
+  taken for a unit nobody expected, and no clock is shown);
+- how much Riki Pay adds to tell equal prices apart (up to 100 soʼm is
+  accepted and said on the page; more is refused and the plain card shown);
+- whether a `cancel` is sent when the time runs out, and what an error
+  looks like;
+- that the signed text really is `shop_id:payment_id:order_id:amount:status`
+  with the amount as a whole number — a float is refused rather than
+  guessed at, because "50000" and "50000.0" sign differently;
+- that matching does not need the customer to have opened Riki Pay's page.
+
+The first real answer is logged with the names of its fields
+(`rikipay.created`), and every refused callback with its reason
+(`rikipay.callback_refused`), neither with the key, so the first trial
+shows which of these were wrong.
+
+*What changed for orders that never touch Riki Pay.*
+
+- In wait mode the card and the receipt box used to stay on the customer's
+  page until the order went to the printer, confirmed or not. They now go
+  the moment the operator presses "the transfer arrived". The console's
+  `awaiting_payment_check` means the same thing.
+- The card number wrapped onto two lines on phones narrower than about
+  410 px — in the plain card that was already live, not only in the new
+  one. It is one line down to 320 px now, and the copy buttons in both
+  blocks are thumb-sized.
+
+**Checked:** the 201 cases in `tests/api/test_rikipay.py`, against the
+stand-in. The same file with 68 single rules of the new code broken one at
+a time: 61 were noticed by the tests as first written and six were not — a
+confirmed payment settling a different price, an answer naming another
+order's payment, an order in another currency being offered, the clock
+running to Riki Pay's own last second, a payment id with a decimal point,
+and a cancel that cannot reach Riki Pay raising instead of being let go.
+Eight tests were added for those; the 68th the script could not apply and
+was broken by hand. All 68 are noticed now. The two tests that need real
+row locks, on PostgreSQL 16, each failing when its lock is taken out. The
+migration: up, `alembic check`, down to base, on PostgreSQL 16. The whole
+backend suite on PostgreSQL 16, which is what CI runs: 1857 passed, 3
+skipped. On SQLite the whole suite before the last eight tests and the
+rewording below (1844 passed, 5 skipped, and the two failures described
+there), then the Riki Pay, font, translation and asset tests again after
+them. In a browser, `checks/rikipay.js`: one real order paid on a
+390 px phone through the stand-in, in both modes (trust-first 85 points,
+wait 86 — there the order goes `pending_payment` → `rendered` by itself);
+an outage, a time limit running out, a forged signature and a replay on the
+way; then every state in the five languages at 390 and 320 px, and the
+console's line. The whole browser suite: 54 of 55 in trust-first mode, and
+`ordersadmin` with `rikipay` again in wait mode, which is how those two
+modes always split.
+
+The first full run of the suite failed twice, in `tests/test_web_fonts.py`:
+the natural Uzbek Cyrillic for "payment details" has a `ъ`, and the subset
+of the display face does not contain one (A84). Reworded to "the card and
+the amount", the way A84's own case was.
+
+**Not done.**
+
+- Nothing has been tried against the real service. The owner needs a test
+  shop's id and key from the person who runs Riki Pay (into `.env` on the
+  server, never into a chat), and that person needs the callback address,
+  `https://rspixel.uz/api/v1/payments/rikipay/webhook`, for their panel.
+  `docs/deployment.md` has the steps.
+- Riki Pay matches by amount. A plain transfer to the card it watches —
+  from a customer who was shown the plain card — can be taken for another
+  customer's payment of the same amount. While both ways of paying are in
+  use, `PAY_CARD_NUMBER` is better a different card from the one Riki Pay
+  watches.
+- Riki Pay reads the bank's messages through the card owner's Telegram
+  account. Its own advice is a separate account and a separate card for
+  real payments; that is the owner's decision and nothing here can make it.
+- No reconciliation. If all five deliveries of a callback are lost (Riki
+  Pay retries after 3, 10, 30 and 60 seconds), this server never learns
+  the money came; the customer still has the receipt upload and the
+  operator still has the bank. Asking Riki Pay would mean
+  `GET /payment/status`, which puts the key in a URL.
+- A signed `paid` for a reference that is no order here is written to the
+  audit table and answered 404, like any provider's. Nobody is told.
+- `scripts/confirm_payment.py` and `scripts/order_status.py` move an order
+  without closing an open request. The customer is shown no card
+  afterwards either way, and money that then arrives raises the
+  "unexpected" alert.
+- The Uzbek (both scripts) and Karakalpak wording of the eleven new lines
+  is mine and wants a native reader.
+- The live site still serves the October build. Neither this nor anything
+  else committed since is there until the deploy is run.

@@ -9,7 +9,7 @@
    The five-language rule is about the people buying books. */
 import * as api from './api.js?v=20260926e';
 import { bindOrders, refreshOrders, resetOrders, when }
-  from './orders.js?v=20260926e';
+  from './orders.js?v=20261218a';
 
 const TRIM_W = 148, TRIM_H = 210, SAFE = 5;   // the front panel, in mm
 

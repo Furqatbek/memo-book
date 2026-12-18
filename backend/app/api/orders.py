@@ -16,6 +16,7 @@ from app.payments.registry import available_providers, get_provider
 from app.rate_limit import rate_limit
 from app.services import orders as svc
 from app.services import receipts as svc_receipts
+from app.services import rikipay as svc_rikipay
 
 router = APIRouter(prefix="/api/v1", tags=["orders"])
 
@@ -32,6 +33,11 @@ class GiftRequest(BaseModel):
     gift_message: str | None = Field(default=None, max_length=200)
     deliver_after: date | None = None
     hide_price: bool = True
+
+
+class PayRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    phone: str = Field(min_length=5, max_length=32)
 
 
 class CheckoutRequest(BaseModel):
@@ -115,6 +121,39 @@ async def order_status(human_ref: str, session: Session,
     (A77).
     """
     return await svc.public_status(session, human_ref, phone)
+
+
+@router.post("/orders/{human_ref}/pay",
+             dependencies=[rate_limit(
+                 "order-pay",
+                 lambda s: max(3, s.rate_limit_order_status_per_min // 2))])
+async def start_payment(human_ref: str, body: PayRequest, session: Session):
+    """Ask Riki Pay for the card, the exact amount and the time limit this
+    order is to be paid with (A114).
+
+    The same door as the status page — reference plus the phone on the
+    order, a wrong phone indistinguishable from an unknown reference — and
+    the phone in the BODY, for the reason the receipt upload gives: a query
+    string is written into access logs.
+
+    A POST of its own rather than something the status page does, because it
+    starts a clock at somebody else's service. The page calls it once when
+    it finds no request standing, and again only when the customer asks for
+    the details to be shown again. Calling it while a request is live hands
+    the same request back, so a double tap or a second tab costs nothing.
+
+    `pay_auto` null means Riki Pay has nothing to do with this order — it
+    is not offered it, or it owes nothing — and the page shows whatever the
+    status payload says. Riki Pay being DOWN is not an error here either:
+    the answer is `unavailable`, and the page shows the manual card.
+
+    Its own rate-limit scope: the status page already spends its whole
+    allowance polling, and this must not be the request that gets refused.
+    The limit is that one halved — guessing through this door is the same
+    attack (A77) and deserves no more room than it has there.
+    """
+    order = await svc.order_for_payment(session, human_ref, body.phone)
+    return {"pay_auto": await svc_rikipay.start(session, order)}
 
 
 @router.post("/orders/{human_ref}/receipt",

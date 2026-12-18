@@ -376,6 +376,10 @@ input[type=color] {
 
 /* The customer's proof of transfer, beside the payment decision (A100). */
 .od-receipt { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+/* Riki Pay's own "the money came" (A114): the one line here that means
+   there is nothing left to check, so it does not look like the others. */
+.od-transfer-ok { color: #17663a; font-weight: 600; }
+.od-transfer-warn { color: #8a5300; font-weight: 600; }
 
 /* ---------- Where people stop (Change 3) ----------
    A funnel drawn as bars, with the caveats in the same type size as the

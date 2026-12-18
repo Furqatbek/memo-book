@@ -301,6 +301,8 @@ function renderDetail(deps) {
                      'No receipt attached by the customer.'));
   }
 
+  renderTransfer(o);
+
   const files = $('od-files');
   files.innerHTML = '';
   $('od-nofiles').classList.toggle('hidden', o.artifacts.length > 0);
@@ -322,6 +324,54 @@ function renderDetail(deps) {
       h('span', {}, `${STATUS_LABEL[e.to] || e.to}`),
       e.note ? h('span', { class: 'muted small' }, `— ${e.note}`) : null));
   }
+}
+
+/* Riki Pay (A114): one sentence answering the only question the operator
+ * has about it — do I still have to find this money in the bank?
+ *
+ * `transfer` is null for an order Riki Pay had nothing to do with, and then
+ * nothing is said at all. Otherwise it says where things stand, including
+ * the two cases that are NOT good news: Riki Pay did not answer (the
+ * customer got the manual card, so confirm by hand), and money that arrived
+ * when the order was not waiting for it (already confirmed, cancelled, or
+ * sent on) — which is recorded, and is a person's call.
+ */
+function renderTransfer(o) {
+  const el = $('od-transfer');
+  const tr = o.transfer;
+  el.innerHTML = '';
+  el.classList.toggle('hidden', !tr);
+  if (!tr) return;
+  const last = tr.attempts[0];          // newest first
+  const sum = (minor) => money(minor || 0, o.currency);
+  let text;
+  let cls = 'muted small';
+  if (tr.confirmed_at) {
+    cls = 'od-transfer-ok small';
+    text = `✓ Riki Pay confirmed the transfer · ${when(tr.confirmed_at)} · `
+      + `${sum(tr.confirmed_minor)}. No need to look for it in the bank.`;
+  } else if (!last) {
+    text = 'Riki Pay: offered to this customer — no payment asked for yet.';
+  } else if (last.status === 'unexpected') {
+    cls = 'od-transfer-warn small';
+    text = `Riki Pay saw ${sum(last.amount_minor)} arrive · ${when(last.paid_at)} — `
+      + `${last.note || 'when this order was not waiting for it'}. `
+      + 'Nothing was changed. Check the bank: the same money, or a second transfer?';
+  } else if (last.status === 'open') {
+    text = `Riki Pay is waiting for ${sum(last.amount_minor)}`
+      + (last.expires_at ? ` until ${when(last.expires_at)}` : '')
+      + '. It confirms by itself when the money arrives.';
+  } else if (last.status === 'failed') {
+    cls = 'od-transfer-warn small';
+    text = 'Riki Pay did not give this customer a payment to make, so they '
+      + 'were shown the manual card'
+      + (last.note ? ` (${last.note})` : '') + '. Confirm by hand, as before.';
+  } else {
+    text = 'Riki Pay: the last request ended without a payment'
+      + (last.note ? ` (${last.note})` : '')
+      + '. The customer can ask for a new one on their order page.';
+  }
+  el.append(h('span', { class: cls }, text));
 }
 
 /* The customer's flip video (CR-003-5).

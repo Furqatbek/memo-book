@@ -263,13 +263,19 @@ async def cancel_order(session: AsyncSession, order_id: uuid.UUID,
     order = (await session.execute(
         select(Order).where(Order.id == order_id)
     )).scalar_one()
+    from app.services import rikipay
+
     apply_transition(session, order, OrderStatus.CANCELLED, note)
     book = (await session.execute(
         select(Book).where(Book.id == order.book_id)
     )).scalar_one()
     transition_book(BookStatus(book.status), BookStatus.DRAFT)
     book.status = BookStatus.DRAFT.value
+    # A cancelled order must stop asking for money: whatever request is
+    # still open at Riki Pay is closed with it (A114).
+    released = await rikipay.release(session, order, "the order was cancelled")
     await session.commit()
+    await rikipay.cancel_remote(released)
     return order
 
 
@@ -283,6 +289,69 @@ PAY_CARD_STATUSES = frozenset({
     OrderStatus.RENDERING.value, OrderStatus.RENDER_FAILED.value,
     OrderStatus.RENDERED.value,
 })
+
+
+# The operator's own confirmation, as `mark_paid` records it when the button
+# in the console is pressed (services/admin_orders.py).
+CONFIRMED_BY_HAND = "card-transfer"
+
+
+def outstanding_given(order: Order, confirmed_by_provider: bool) -> bool:
+    """Does this order still owe a transfer nobody has confirmed?
+
+    Three things settle that, and the status alone is none of them:
+
+    * the status has to be one in which the card is shown at all;
+    * the operator pressing "the transfer arrived" settles it — `provider`
+      is only meaningful once the order has left `pending_payment`, because
+      a re-checkout keeps the previous round's value until it is paid again;
+    * so does Riki Pay confirming the transfer by itself (A114).
+
+    In the trust-first pilot an order is `paid` the moment it is placed and
+    stays "outstanding" all the way to the printer, which is exactly what
+    that pilot means: the status says the book is being made, not that the
+    money came.
+    """
+    if order.status not in PAY_CARD_STATUSES:
+        return False
+    if (order.status != OrderStatus.PENDING_PAYMENT.value
+            and order.provider == CONFIRMED_BY_HAND):
+        return False
+    return not confirmed_by_provider
+
+
+async def payment_outstanding(session: AsyncSession, order: Order) -> bool:
+    """One rule, one place: the card, the receipt box, Riki Pay's request
+    and the console's "still to check" all ask this, so they cannot come to
+    disagree about whether money is still owed (A100, A114)."""
+    from app.services import rikipay
+
+    if order.status not in PAY_CARD_STATUSES:
+        return False
+    return outstanding_given(
+        order, await rikipay.confirmed(session, order) is not None)
+
+
+async def order_for_payment(session: AsyncSession, human_ref: str,
+                            phone: str) -> Order:
+    """The order a customer is asking to pay, or a refusal (A114).
+
+    The same door as the status page and the receipt: reference plus the
+    phone on the order, and a wrong phone answers exactly like an unknown
+    reference.
+
+    LOCKED, which the other two are not. Opening a request at Riki Pay is
+    the one thing on this page that must not happen twice at once — two tabs,
+    a double tap — and the row lock is what makes the second caller wait and
+    then find the first one's request already there.
+    """
+    order = (await session.execute(
+        select(Order).where(Order.human_ref == human_ref.strip().upper())
+        .with_for_update()
+    )).scalar_one_or_none()
+    if order is None or normalize_phone(order.customer_phone) != normalize_phone(phone):
+        raise DomainError(ErrorCode.ORDER_NOT_FOUND, "order not found")
+    return order
 
 
 async def order_for_receipt(session: AsyncSession, human_ref: str,
@@ -299,11 +368,11 @@ async def order_for_receipt(session: AsyncSession, human_ref: str,
     )).scalar_one_or_none()
     if order is None or normalize_phone(order.customer_phone) != normalize_phone(phone):
         raise DomainError(ErrorCode.ORDER_NOT_FOUND, "order not found")
-    if order.status not in PAY_CARD_STATUSES:
-        # Past this point the operator has already matched the payment and
-        # sent the book to be printed. Accepting a receipt would file
-        # evidence against a decision that has been made, where nobody is
-        # going to look at it.
+    if not await payment_outstanding(session, order):
+        # Past this point the payment has been matched — by the operator
+        # sending the book to be printed, or by a confirmation of the
+        # transfer itself. Accepting a receipt would file evidence against a
+        # decision that has been made, where nobody is going to look at it.
         raise DomainError(
             ErrorCode.ILLEGAL_TRANSITION,
             "this order is past the payment stage",
@@ -322,6 +391,11 @@ async def public_status(session: AsyncSession, human_ref: str, phone: str) -> di
     book = (await session.execute(
         select(Book).where(Book.id == order.book_id)
     )).scalar_one()
+    from app.services import rikipay
+
+    confirmed = (await rikipay.confirmed(session, order)
+                 if order.status in PAY_CARD_STATUSES else None)
+    outstanding = outstanding_given(order, confirmed is not None)
     payload = {
         "human_ref": order.human_ref,
         "status": order.status,
@@ -334,20 +408,33 @@ async def public_status(session: AsyncSession, human_ref: str, phone: str) -> di
         # number, which is a weaker thing than a login, and a receipt can
         # carry a bank balance across it (A100).
         "receipt_uploaded_at": order.receipt_uploaded_at,
-        "receipt_accepted": order.status in PAY_CARD_STATUSES,
+        "receipt_accepted": outstanding,
+        # Riki Pay saw the money (A114). Said as its own fact because in the
+        # trust-first pilot the status cannot say it: the order has been
+        # `paid` since the moment it was placed.
+        "transfer_confirmed_at": confirmed.paid_at if confirmed else None,
     }
     # Card-transfer pilot: show where to send the money. With auto-confirmed
     # orders the flow proceeds without a payment callback, so the card stays
     # visible until the operator (who verifies the transfer) sends the order
-    # to production. Nothing secret here — it's the number customers must see.
+    # to production — or until the transfer is confirmed, by them or by Riki
+    # Pay, after which asking again would be asking somebody to pay twice.
+    # Nothing secret here — it's the number customers must see.
     from app.config import get_settings
 
     settings = get_settings()
-    if order.status in PAY_CARD_STATUSES and settings.pay_card_number:
+    if outstanding and settings.pay_card_number:
         payload["pay_card"] = {
             "number": settings.pay_card_number,
             "holder": settings.pay_card_holder,
         }
+    # Riki Pay, for the orders it is offered to (A114). Present means "the
+    # page should be showing Riki Pay's card and amount, not the one above",
+    # and `state` says how far that has got. The manual card stays in the
+    # payload beside it: it is what the page falls back to the moment Riki
+    # Pay has nothing to show.
+    if outstanding and rikipay.offered(order):
+        payload["pay_auto"] = await rikipay.public_state(session, order)
     # DEV ENVIRONMENTS ONLY: hand the print PDFs to the order screen so
     # local testing needs no scripts. In production (ENV=prod) the files
     # reach the operator via Telegram, never the public status page.

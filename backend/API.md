@@ -374,6 +374,33 @@ curl "$API/api/v1/orders/UB-7K3M2?phone=998901234567"
 
 Wrong phone ≡ unknown reference (`404 ORDER_NOT_FOUND`).
 
+While a transfer is still owed the payload also carries how to pay it, and
+drops all of it the moment the transfer is confirmed:
+
+| Field | Meaning |
+|---|---|
+| `receipt_accepted` | `true` while a transfer is still owed. The receipt box and the card live and die with it. |
+| `pay_card` | `{number, holder}` — the plain card (`PAY_CARD_NUMBER`), confirmed by hand. |
+| `pay_auto` | Present only when the order is offered Riki Pay (A114). `{"state": "none"}` — no request yet, ask for one; `{"state": "open", "amount_minor", "extra_minor", "card": {number, holder}, "seconds_left"}` — show these, not `pay_card`; `{"state": "expired"}` — the time ran out, offer to ask again; `{"state": "unavailable"}` — show `pay_card`. `seconds_left` is counted by the server and is `null` when Riki Pay gave no usable limit. |
+| `transfer_confirmed_at` | When Riki Pay confirmed the transfer, else `null`. |
+
+### Ask Riki Pay for the payment details — `POST /api/v1/orders/{human_ref}/pay`
+
+Body `{"phone": "…"}` — in the body, not the query, so it stays out of
+access logs. Same door as the status: wrong phone ≡ unknown reference.
+
+```json
+{ "pay_auto": { "state": "open", "amount_minor": 29900100, "extra_minor": 100,
+                "card": { "number": "9860010102020303", "holder": "" },
+                "seconds_left": 870 } }
+```
+
+Opens a request at Riki Pay, or hands back the one already open: calling it
+twice costs nothing. `pay_auto: null` means Riki Pay has nothing to do with
+this order (not offered, or nothing owed). Riki Pay being down is not an
+error: the answer is `{"state": "unavailable"}`. Rate-limited on its own,
+at half the status page's allowance.
+
 ---
 
 ## Payments (dev provider)
@@ -404,6 +431,30 @@ amount must equal the order (`400 AMOUNT_MISMATCH`); the same
 `duplicate: true` and zero side effects; a `pay` for an already-paid order is
 acknowledged, not re-executed. `{"action": "cancel", …}` cancels a
 pending order and unlocks the book; cancel after payment → `409`.
+
+### Riki Pay callback — `POST /api/v1/payments/rikipay/webhook`
+
+Exists only when `RIKIPAY_SHOP_ID` and `RIKIPAY_SHOP_KEY` are both set
+(`404` otherwise). Riki Pay posts JSON with `shop_id`, `payment_id`,
+`order_id` (our `human_ref`), `amount` (whole soʼm), `status` (`paid` or
+`cancel`) and `sign`: HMAC-SHA256 of `shop_id:payment_id:order_id:amount:status`
+with the shop key, in hex. Riki Pay resends after 3, 10, 30 and 60 seconds
+unless it gets `200`.
+
+What differs from the dev provider, on purpose:
+
+- `cancel` ends that **request**, never the order. Every customer who took
+  longer than the time limit would otherwise find their order gone.
+- `amount` is compared with the amount Riki Pay gave when the request was
+  opened, which was written down then — not with the order's price. A
+  payment this server never opened is accepted only from the price up to
+  100 soʼm above it. Anything else: `400 AMOUNT_MISMATCH`, nothing changed,
+  the operator told once.
+- A `paid` for an order that is not waiting for it (already confirmed by
+  hand, cancelled, at the printer, priced differently) is recorded as
+  `unexpected`, answered `200`, and the operator is told. Nothing else
+  changes.
+- Bad signature, another shop's id, a float amount: `403`, nothing recorded.
 
 ---
 

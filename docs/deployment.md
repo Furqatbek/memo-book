@@ -261,6 +261,93 @@ When a real acquirer is integrated: set `AUTO_CONFIRM_ORDERS=false` and
 `DEV_PAYMENTS_ENABLED=false`, clear `PAY_CARD_NUMBER` — checkout then
 waits for the acquirer's webhook again.
 
+### Optional: Riki Pay — a card transfer that confirms itself
+
+Riki Pay is a small service that watches the bank's "money received"
+messages for one card and tells this server which order a transfer was for.
+The customer still transfers to a card, exactly as above. What changes:
+
+- the order page shows the card **Riki Pay** names, an **exact amount** — it
+  can be a soʼm or two above the price, because the amount is how Riki Pay
+  tells two customers apart — and a **time limit**;
+- when the money arrives the order page says so by itself, the console shows
+  "✓ Riki Pay confirmed the transfer" and the Telegram chat gets "✅ Transfer
+  received". You do not open the bank app for that order. With
+  `AUTO_CONFIRM_ORDERS=false` this is also what starts the book;
+- whenever Riki Pay has nothing to show — it is down, it refuses, it answers
+  in a form nobody expected — the customer sees your plain card and you
+  confirm by hand, as in the steps above. It can only add to what you have.
+
+It is **off** until both `RIKIPAY_SHOP_ID` and `RIKIPAY_SHOP_KEY` are set.
+
+**Three things to know before you connect it.**
+
+1. Riki Pay reads the bank's messages by signing in to the **card owner's
+   Telegram account**. Whoever runs Riki Pay can then read that account. Use
+   a Telegram account and a card kept for the shop, not your personal ones.
+2. Riki Pay matches by **amount**. A transfer of exactly that amount to that
+   card inside the time limit confirms the order, whoever sent it. So if you
+   can, keep the plain card (`PAY_CARD_NUMBER`) a *different* card from the
+   one Riki Pay watches: a plain transfer to the same card can be taken for
+   another customer's payment.
+3. This connection was written from Riki Pay's description of itself and
+   tested against a stand-in built from that description — **not against
+   the real service**. Do the trial below before any customer sees it.
+
+**The trial.** No real customer is affected by it.
+
+1. Ask Riki Pay for a **test shop**. You get a shop id (a number) and a shop
+   key (a secret).
+2. In Riki Pay's panel set the callback address (`complete_url`) to
+   `https://<your-domain>/api/v1/payments/rikipay/webhook`.
+3. In `deploy/.env` — typed on the server; never sent in a chat, never
+   committed:
+
+   ```
+   RIKIPAY_SHOP_ID=<the number>
+   RIKIPAY_SHOP_KEY=<the key>
+   RIKIPAY_TEST_PHONES=+998 90 000 00 00
+   ```
+
+   The phone is your own. Leave `RIKIPAY_LIVE` out. Then
+   `docker compose -f docker-compose.prod.yml up -d --build`.
+4. Place an order **with that phone number**. Its order page should show
+   "Transfer exactly …", the test shop's card and a clock. An order from any
+   other number still shows your plain card.
+5. Confirm the payment in Riki Pay's panel — a test shop can do that with no
+   money moving. Within a few seconds the order page says "We have received
+   your transfer", and the console and the Telegram chat say the same.
+6. Open a second order and let its time run out. The page should offer
+   "Show the payment details again", and the order itself must be untouched.
+
+If step 4 shows your plain card instead, the console's attention panel says
+why, and so does the log:
+
+```bash
+docker compose -f docker-compose.prod.yml logs api | grep rikipay
+```
+
+`rikipay.created` lists the fields Riki Pay's answer really had;
+`rikipay.create_failed` and `rikipay.callback_refused` give the reason in
+words. Three things were guessed, and the trial is what settles them:
+
+- the form of the card in the answer — a number, or a small object holding
+  one. Both are read;
+- the unit of the time limit. Seconds are assumed; a limit under two
+  minutes is not believed, and then no clock is shown;
+- whether Riki Pay sends a `cancel` when the time runs out. The page copes
+  either way: it counts the time down itself.
+
+**Going live.** Put the real shop's id and key in `deploy/.env`, set its
+callback address in the panel the same way, add `RIKIPAY_LIVE=true`, and
+redeploy. Every order priced in whole soʼm is then offered it, and
+`RIKIPAY_TEST_PHONES` no longer matters. Keep `PAY_CARD_NUMBER` set: it is
+what a customer sees whenever Riki Pay cannot be used.
+
+**Switching it off.** Remove `RIKIPAY_SHOP_ID` and `RIKIPAY_SHOP_KEY` and
+redeploy. Orders go back to the plain card. A transfer somebody had already
+made to a Riki Pay request is confirmed by hand like any other.
+
 ## Step 7 — Point the public site here
 
 The GitHub Pages copy (`furqatbek.github.io/memo-book`) is now optional:

@@ -70,6 +70,11 @@ const NEEDS = {
     + 'drags the title with a real finger while typing it, has a save '
     + 'refused mid-word, and makes the iPhone\'s caret-keeping taps by hand',
   pricegate: 'PRICES_CONFIRMED=false (the dev server sets it true)',
+  rikipay: 'the dev server\'s own RIKIPAY_* defaults and port 9433 free — it '
+    + 'starts a stand-in for Riki Pay there and plays its part, callbacks '
+    + 'included. Nothing in it talks to the real service: it shows that the '
+    + 'page and the server agree with the description the integration was '
+    + 'written from, which is not the same as the service agreeing with it',
   admincheck: 'ADMIN_TOKEN=dev-admin (the dev server sets this by default)',
   reviewsadmin: 'ADMIN_TOKEN=dev-admin — it serves its own review rows through a route intercept, because reaching a real one needs an order walked to delivered plus seven days, and a fixture review living in the repository is an invented review (CR-003-9)',
   adminwiring: 'ADMIN_TOKEN=dev-admin (it drives the console as an operator)',

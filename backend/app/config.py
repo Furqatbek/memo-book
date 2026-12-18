@@ -146,6 +146,33 @@ class Settings(BaseSettings):
     # sending anything to print. Turn OFF when a real acquirer is integrated.
     auto_confirm_orders: bool = False
 
+    # --- Riki Pay: card transfers confirmed by themselves (A114) ---
+    # Riki Pay is not an acquirer. The customer still transfers to the shop
+    # owner's own card; Riki Pay reads the bank's "money received" message,
+    # matches it to an order BY AMOUNT, and calls
+    # /api/v1/payments/rikipay/webhook with a signed "paid". It replaces the
+    # operator looking at the bank, nothing else — confirming by hand in the
+    # admin console keeps working and is what happens whenever Riki Pay does
+    # not answer.
+    #
+    # BOTH of these empty (the default) switches the whole thing off: no
+    # request is ever made and the webhook answers 404. The key signs every
+    # callback and authorises every request, so it lives here and nowhere
+    # else — whoever holds it can mark an order paid.
+    rikipay_shop_id: str = ""
+    rikipay_shop_key: str = ""
+    rikipay_api_url: str = "https://pay.icefr.uz"
+    # OFF BY DEFAULT EVEN WITH THE KEYS SET. While this is false only the
+    # phone numbers in RIKIPAY_TEST_PHONES are offered Riki Pay; every other
+    # customer keeps the card above and the manual check. That is what makes
+    # a trial on the live server safe: a test shop shows whatever card is
+    # attached to it at Riki Pay, and nobody but the tester may be sent
+    # there. Set true only with the real shop's id and key.
+    rikipay_live: bool = False
+    # Comma-separated, any spelling ("+998 90 123-45-67" matches
+    # 998901234567). Ignored once RIKIPAY_LIVE is true.
+    rikipay_test_phones: str = ""
+
     # --- Render (Milestone 6) ---
     # "rgb" (canonical, deterministic) or "cmyk" (Ghostscript + printer ICC).
     # Both paths are supported so losing either printer capability is survivable.

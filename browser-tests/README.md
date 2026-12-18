@@ -42,6 +42,7 @@ because they test behaviour that only exists when it is switched on:
 | `ordersadmin` | `AUTO_CONFIRM_ORDERS=false` |
 | `paycard` | `PAY_CARD_NUMBER=8600123456789012`, `PAY_CARD_HOLDER="FURQATBEK TESTOV"` — it compares the card on screen with exactly these |
 | `pricegate` | `PRICES_CONFIRMED=false` |
+| `rikipay` | nothing beyond the dev server's own `RIKIPAY_*` defaults, and port 9433 free — it starts a stand-in for Riki Pay there and plays its part, callbacks included. It passes with either `AUTO_CONFIRM_ORDERS` setting, and expects different things for each. **It never talks to the real service**: it shows the page and the server agree with the description the connection was written from |
 
 **`autoflow` and `ordersadmin` need opposite settings** — they test the two
 halves of the same decision, so at most one can pass per run. Do a pass each

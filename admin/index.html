@@ -6,7 +6,7 @@
   <meta name="robots" content="noindex, nofollow">
   <title>RS Pixel — admin</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='4' y='4' width='24' height='24' rx='4' fill='%2316181d'/%3E%3Cpath d='M11 20V12h4a3 3 0 010 6h-4l6 2' stroke='white' stroke-width='2' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="admin.css?v=20260926e">
+  <link rel="stylesheet" href="admin.css?v=20261218a">
   <script src="../editor/config.js"></script>
 </head>
 <body>
@@ -140,6 +140,11 @@
                  with the print files: this is the moment the operator
                  decides whether the money came. -->
             <p id="od-receipt" class="od-receipt"></p>
+            <!-- Riki Pay (A114): whether the transfer confirmed itself.
+                 Beside the receipt for the same reason — it answers "did
+                 the money come?" — and absent for an order Riki Pay had
+                 nothing to do with. -->
+            <p id="od-transfer" class="od-receipt hidden"></p>
             <div id="od-actions" class="od-actions"></div>
             <label class="od-note">
               <span class="muted small">Note for the record (optional)</span>
@@ -473,6 +478,6 @@
     </main>
   </section>
 
-  <script type="module" src="js/app.js?v=20260926e"></script>
+  <script type="module" src="js/app.js?v=20261218a"></script>
 </body>
 </html>

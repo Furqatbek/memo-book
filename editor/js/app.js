@@ -2,13 +2,13 @@
    All geometry mirrors the backend (backend/app/domain/geometry.py):
    trim 148x210mm, bleed 3mm (canvas 154x216), safe margin 5mm inside trim.
    Coordinates are millimetres with the origin at the trim top-left. */
-import * as api from './api.js?v=20261216a';
-import { LANG_NAMES, applyStatic, fmtAmount, has, initLang, lang, setLang, t } from './i18n.js?v=20261217a';
+import * as api from './api.js?v=20261218b';
+import { LANG_NAMES, applyStatic, fmtAmount, has, initLang, lang, setLang, t } from './i18n.js?v=20261218b';
 import { STICKER_CATEGORIES, STICKERS } from './stickers.js?v=20260826';
 import { DEFAULT_LAYOUT, LAYOUTS } from './layouts.js?v=20260826';
 import { COVER_TEMPLATES, COVER_TEMPLATE_IDS, DEFAULT_COVER_TEMPLATE, FULL_COVER_RECT }
   from './cover-templates.js?v=20260824';
-import { makeJobs, runJobs } from './upload.js?v=20261216a';
+import { makeJobs, runJobs } from './upload.js?v=20261218b';
 
 const BLEED = 3, TRIM_W = 148, TRIM_H = 210, SAFE = 5;
 /* Every interior page is bound along one edge, and paper curves into the
@@ -4623,6 +4623,7 @@ function showOrder() {
   renderTimeline(S.order.status);
   updateArtifacts(null);   // until the next poll confirms
   updatePayCard(null);
+  resetPay();
   $('or-receipt').classList.add('hidden');
   $('receipt-error').classList.add('hidden');
   refreshOrderTelegramOffer();
@@ -4642,6 +4643,212 @@ function updatePayCard(r) {
       (digits.match(/.{1,4}/g) || [String(card.number)]).join(' ');
     $('pay-holder').textContent = card.holder || '';
   }
+}
+
+/* ---------- Riki Pay (A114) ----------
+ *
+ * The same card transfer, confirmed by itself. Riki Pay recognises a
+ * transfer by its EXACT amount inside a time limit, so for the orders it is
+ * offered to, the page shows Riki Pay's card, that amount and a clock
+ * instead of the plain card above.
+ *
+ * The server decides everything: whether this order is offered it at all
+ * (`pay_auto` in the status), and how far it has got (`state`). The page
+ * does two things of its own. It ASKS for the details once — asking starts
+ * the clock, so it happens when the customer is looking, not at checkout —
+ * and it counts the clock down between polls.
+ *
+ * Whenever Riki Pay has nothing to show — it is down, it refused, it was
+ * never offered — the customer sees the plain card and the operator
+ * confirms by hand, exactly as before. The two never show together: two
+ * cards, or one card with two amounts, is how somebody pays the wrong one.
+ */
+const PAY = {
+  gen: 0,         // which opening of the order screen this belongs to
+  asked: false,   // this opening has asked for the details, or has settled
+                  // on the plain card: either way it does not ask by itself
+  busy: false,    // …and that request is still in flight
+  answeredAt: 0,  // when OUR asking was last answered (performance.now)
+  deadline: 0,    // when the clock on screen reaches zero (performance.now)
+  ticker: null,
+  last: null,     // the last status payload, for falling back to its card
+};
+
+function stopPayClock() {
+  clearInterval(PAY.ticker);
+  PAY.ticker = null;
+  PAY.deadline = 0;
+}
+
+function hidePayAuto() {
+  stopPayClock();
+  $('or-payauto').classList.add('hidden');
+}
+
+function resetPay() {
+  PAY.gen += 1;
+  PAY.asked = false;
+  PAY.busy = false;
+  PAY.answeredAt = 0;
+  PAY.last = null;
+  hidePayAuto();
+  $('or-confirmed').classList.add('hidden');
+}
+
+/* part: 'preparing' | 'open' | 'expired' */
+function showPayAuto(part) {
+  $('or-payauto').classList.remove('hidden');
+  $('pa-preparing').classList.toggle('hidden', part !== 'preparing');
+  $('pa-open').classList.toggle('hidden', part !== 'open');
+  $('pa-expired').classList.toggle('hidden', part !== 'expired');
+  if (part !== 'open') stopPayClock();
+  $('or-paycard').classList.add('hidden');
+  $('or-pay-note').classList.add('hidden');
+}
+
+/* The plain card, as it was before Riki Pay — or the plain note, when no
+   card is configured either. */
+function showManualPayment(r) {
+  hidePayAuto();
+  updatePayCard(r);
+  if (!(r && r.pay_card)) {
+    $('or-pay-note').classList.toggle('hidden',
+      !S.order || S.order.status !== 'pending_payment');
+  }
+}
+
+function fmtClock(seconds) {
+  const total = Math.max(0, Math.ceil(seconds));
+  const hours = Math.floor(total / 3600);
+  const mins = Math.floor((total % 3600) / 60);
+  const secs = String(total % 60).padStart(2, '0');
+  return hours
+    ? `${hours}:${String(mins).padStart(2, '0')}:${secs}`
+    : `${mins}:${secs}`;
+}
+
+function tickPayClock() {
+  if (!S.order || !$('screen-order').classList.contains('active')) {
+    stopPayClock();
+    return;
+  }
+  const left = (PAY.deadline - performance.now()) / 1000;
+  if (left <= 0) {
+    // The server will say the same on the next poll. Said now, so nobody is
+    // left looking at an amount whose time is already up.
+    showPayAuto('expired');
+    return;
+  }
+  const el = $('pa-timer');
+  el.textContent = t('pay.timeLeft', { time: fmtClock(left) });
+  el.classList.toggle('low', left < 120);
+}
+
+function renderPayOpen(a) {
+  const amount = $('pa-amount');
+  amount.textContent = fmtAmount(a.amount_minor);
+  // What "copy" copies: the bare number, which is what a banking app's
+  // amount field takes.
+  amount.dataset.sum = String(Math.round(a.amount_minor / 100));
+  // A customer asked for a soʼm or two more than they were quoted is owed
+  // the reason, on the same screen.
+  const extra = $('pa-extra');
+  extra.classList.toggle('hidden', !(a.extra_minor > 0));
+  if (a.extra_minor > 0) {
+    extra.textContent = t('pay.extra', { n: fmtAmount(a.extra_minor) });
+  }
+  const digits = String((a.card && a.card.number) || '').replace(/[^0-9]/g, '');
+  $('pa-number').textContent = (digits.match(/.{1,4}/g) || []).join(' ');
+  $('pa-holder').textContent = (a.card && a.card.holder) || '';
+  showPayAuto('open');
+
+  const timer = $('pa-timer');
+  if (typeof a.seconds_left === 'number') {
+    // The server counted what is left; the page only counts down from it.
+    // Subtracting from a time the SERVER named would show a phone with a
+    // wrong clock minutes that do not exist.
+    PAY.deadline = performance.now() + a.seconds_left * 1000;
+    timer.classList.remove('hidden');
+    if (!PAY.ticker) PAY.ticker = setInterval(tickPayClock, 1000);
+    tickPayClock();
+  } else {
+    stopPayClock();
+    timer.classList.add('hidden');
+  }
+}
+
+function renderPayAnswer(auto, r) {
+  if (auto && auto.state === 'open') renderPayOpen(auto);
+  else if (auto && auto.state === 'expired') showPayAuto('expired');
+  else showManualPayment(r);     // unavailable, or nothing more to try
+}
+
+/* Ask Riki Pay for the details. Once per opening of the screen by itself;
+   after that only when the customer presses "show again". */
+async function askForPayment() {
+  if (PAY.busy || !S.order) return;
+  const gen = PAY.gen;
+  PAY.asked = true;
+  PAY.busy = true;
+  showPayAuto('preparing');
+  let auto;
+  try {
+    const res = await api.startPay(S.order.ref, S.order.phone);
+    auto = res ? res.pay_auto : null;
+  } catch (e) {
+    // Refused, throttled, offline: all of them mean the plain card.
+    auto = { state: 'unavailable' };
+  }
+  if (gen !== PAY.gen) return;   // a different order is on screen by now
+  PAY.busy = false;
+  PAY.answeredAt = performance.now();
+  if (auto === null) {
+    // Nothing is owed any more — most likely the transfer has just been
+    // confirmed. The next status says what is true; show no card meanwhile.
+    hidePayAuto();
+    return;
+  }
+  renderPayAnswer(auto, PAY.last);
+}
+
+/* One status payload → what the payment part of the screen shows.
+   `sentAt` is when that status was ASKED for: an answer to our own asking
+   that arrived since is newer than it, and must not be painted over. */
+async function syncPayment(r, sentAt) {
+  PAY.last = r;
+  $('or-confirmed').classList.toggle('hidden', !r.transfer_confirmed_at);
+  const auto = r.pay_auto;
+  if (!auto) {
+    showManualPayment(r);
+    return;
+  }
+  if (PAY.busy || sentAt < PAY.answeredAt) return;
+  if (auto.state === 'unavailable') {
+    // The customer is now looking at the plain card, and it stays for as
+    // long as this screen does. Riki Pay coming back a minute later must not
+    // swap one card for another under somebody copying its digits — the
+    // plain card still works, and the next opening of the screen asks again.
+    PAY.asked = true;
+  }
+  if (auto.state === 'none' && !PAY.asked) {
+    await askForPayment();
+    return;
+  }
+  renderPayAnswer(auto, r);
+}
+
+async function copyText(text, doneKey) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch (e) {
+    // Plain-HTTP contexts have no clipboard API.
+    const ta = h('textarea', { style: 'position:fixed;opacity:0' }, text);
+    document.body.append(ta);
+    ta.select();
+    document.execCommand('copy');
+    ta.remove();
+  }
+  toast(t(doneKey));
 }
 
 /* ---------- proof of transfer (A100) ---------- */
@@ -4732,13 +4939,15 @@ async function pollOrder() {
   clearTimeout(S.orderTimer);
   if (!S.order || !$('screen-order').classList.contains('active')) return;
   try {
+    const sentAt = performance.now();
+    const gen = PAY.gen;
     const r = await api.orderStatus(S.order.ref, S.order.phone);
     // `S.order` was checked BEFORE the request above, and that says nothing
     // about now: the customer can start a new book, or look a different
     // order up, while it is in flight. Reading it again without checking
     // threw an uncaught TypeError — which killed this loop, so the order
     // timeline silently stopped updating and only a reload brought it back.
-    if (!S.order) return;
+    if (!S.order || gen !== PAY.gen) return;
     updateArtifacts(r);
     if (r.status !== S.order.status) {
       S.order.status = r.status;
@@ -4747,8 +4956,10 @@ async function pollOrder() {
       updateDevButton();
       $('or-pay-note').classList.toggle('hidden', r.status !== 'pending_payment');
     }
-    updatePayCard(r);
     updateReceipt(r);
+    // Last, because it can wait on Riki Pay: everything else on the screen
+    // is already up to date by the time it starts.
+    await syncPayment(r, sentAt);
   } catch (e) { /* transient */ }
   // And again out here, because the `catch` above swallows a failed request
   // but not a cleared order — this line is outside the try, so a null here
@@ -4782,6 +4993,7 @@ async function devPayNow() {
 
 function showOrderLookup() {
   S.order = null;
+  resetPay();
   showScreen('order');
   $('or-details').classList.add('hidden');
   $('or-lookup').classList.remove('hidden');
@@ -5002,20 +5214,13 @@ function bind() {
 
   $('or-lookup').addEventListener('submit', submitLookup);
   $('or-dev-pay').addEventListener('click', devPayNow);
-  $('pay-copy').addEventListener('click', async () => {
-    const digits = $('pay-number').textContent.replace(/\s/g, '');
-    try {
-      await navigator.clipboard.writeText(digits);
-    } catch (e) {
-      // Plain-HTTP contexts have no clipboard API.
-      const ta = h('textarea', { style: 'position:fixed;opacity:0' }, digits);
-      document.body.append(ta);
-      ta.select();
-      document.execCommand('copy');
-      ta.remove();
-    }
-    toast(t('order.copied'));
-  });
+  $('pay-copy').addEventListener('click', () => copyText(
+    $('pay-number').textContent.replace(/\s/g, ''), 'order.copied'));
+  $('pa-copy-card').addEventListener('click', () => copyText(
+    $('pa-number').textContent.replace(/\s/g, ''), 'order.copied'));
+  $('pa-copy-amount').addEventListener('click', () => copyText(
+    $('pa-amount').dataset.sum || '', 'pay.amountCopied'));
+  $('pa-again').addEventListener('click', () => askForPayment());
   $('or-new-book').addEventListener('click', () => {
     if (confirm(t('confirm.newBook'))) {
       store('mb-book', null);

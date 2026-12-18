@@ -187,6 +187,13 @@ export const checkout = (c, form) =>
 export const orderStatus = (ref, phone) =>
   request('GET', `${V}/orders/${encodeURIComponent(ref)}?phone=${encodeURIComponent(phone)}`);
 
+/* Riki Pay (A114): ask for the card, the exact amount and the time limit this
+   order is to be paid with. A POST of its own because it starts a clock at
+   somebody else's service; asking while one is running hands the same one
+   back. The phone rides in the body, as it does for the receipt below. */
+export const startPay = (ref, phone) =>
+  request('POST', `${V}/orders/${encodeURIComponent(ref)}/pay`, { body: { phone } });
+
 /* Proof of transfer (A100). Multipart rather than JSON, and the phone rides
    in the BODY rather than the query string — same credential the status
    lookup uses, but a POST has no reason to write a customer's phone number

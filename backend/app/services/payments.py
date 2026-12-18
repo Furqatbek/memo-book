@@ -63,6 +63,16 @@ async def handle_webhook(session: AsyncSession, provider_name: str,
         raise DomainError(ErrorCode.ORDER_NOT_FOUND,
                           f"no order with reference {event.human_ref}")
 
+    # A provider whose payments are REQUESTS made against an order — an
+    # amount, a card and a time limit, any number of them per order — says
+    # for itself what `pay` and `cancel` mean (A114). Everything above this
+    # line has already happened for it exactly as for anybody else: the
+    # signature was checked before the body was read, and the event is in
+    # the audit table once and only once.
+    settle = getattr(provider, "settle", None)
+    if settle is not None:
+        return await settle(session, order, event, duplicate)
+
     if event.method == "pay":
         return await _handle_pay(session, order, event, duplicate)
     return await _handle_cancel(session, order, duplicate)
@@ -162,6 +172,8 @@ async def _handle_cancel(session: AsyncSession, order: Order,
         raise DomainError(ErrorCode.ILLEGAL_TRANSITION,
                           f"cannot cancel a {order.status} order via webhook",
                           {"order_status": order.status})
+    from app.services import rikipay
+
     apply_transition(session, order, OrderStatus.CANCELLED, "provider cancel")
     book = (await session.execute(
         select(Book).where(Book.id == order.book_id)
@@ -170,7 +182,9 @@ async def _handle_cancel(session: AsyncSession, order: Order,
     book.status = BookStatus.DRAFT.value
     await funnel.emit_for_book(session, EventType.PAYMENT_FAILED, book.id,
                                properties={"reason": "provider_cancel"})
+    released = await rikipay.release(session, order, "the order was cancelled")
     await session.commit()
+    await rikipay.cancel_remote(released)
     log.info("payment.cancelled", order=order.human_ref)
     return _ok(order, duplicate=duplicate)
 

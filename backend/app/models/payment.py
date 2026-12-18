@@ -29,6 +29,58 @@ class PaymentEvent(Base):
     received_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True))
 
 
+class PaymentAttempt(Base):
+    """One request for money made to a provider on an order's behalf (A114).
+
+    An order is not a payment. With an acquirer's hosted checkout the
+    difference never shows; with Riki Pay it is the whole design: the
+    customer is given a card, an EXACT amount and a time limit, and when the
+    time runs out that request is finished while the order is still very
+    much alive — they come back tomorrow and are given a new one. So the
+    order keeps its own status, and each request is a row here.
+
+    `amount_minor` is the amount the provider told us to show, which may be
+    a few soʼm above `requested_minor`: that difference is how Riki Pay tells
+    two people paying the same price apart. It is recorded at creation, from
+    the provider's own answer, and it is what a later callback's amount is
+    checked against — never the other way round.
+
+    Rows are never deleted and a `paid` one is never changed: it is the
+    record that money arrived.
+    """
+
+    __tablename__ = "payment_attempts"
+    __table_args__ = (
+        sa.UniqueConstraint("provider", "provider_payment_id",
+                            name="uq_payment_attempt_provider_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(sa.Uuid, primary_key=True, default=uuid.uuid4)
+    order_id: Mapped[uuid.UUID] = mapped_column(
+        sa.Uuid, sa.ForeignKey("orders.id", ondelete="CASCADE"), index=True
+    )
+    provider: Mapped[str] = mapped_column(sa.String(16))
+    # NULL for a request the provider never accepted (status `failed`).
+    provider_payment_id: Mapped[str | None] = mapped_column(sa.String(128),
+                                                            nullable=True)
+    status: Mapped[str] = mapped_column(sa.String(16))  # open|paid|closed|failed
+    requested_minor: Mapped[int] = mapped_column(sa.BigInteger)
+    amount_minor: Mapped[int | None] = mapped_column(sa.BigInteger, nullable=True)
+    card_number: Mapped[str | None] = mapped_column(sa.String(40), nullable=True)
+    card_holder: Mapped[str | None] = mapped_column(sa.String(120), nullable=True)
+    expires_at: Mapped[datetime | None] = mapped_column(
+        sa.DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True))
+    paid_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True),
+                                                     nullable=True)
+    closed_at: Mapped[datetime | None] = mapped_column(
+        sa.DateTime(timezone=True), nullable=True)
+    # Why it closed, or why it failed — for the operator, in the console.
+    note: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
+    # The provider's answer to the create request, as it came.
+    raw: Mapped[dict | None] = mapped_column(JSONDoc, nullable=True)
+
+
 class PdfArtifact(Base):
     __tablename__ = "pdf_artifacts"
 
