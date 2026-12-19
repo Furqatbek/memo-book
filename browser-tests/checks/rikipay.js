@@ -82,8 +82,19 @@ function standIn() {
     delayMs: 0,
     cardAsObject: false,
     badCredentials: 0,
+    pageVisits: [],     // who opened the stand-in's own page, and from where
   };
   const server = http.createServer((req, res) => {
+    // Its own page for a payment, as the real service has at
+    // /pay/{payment_id}. A page, not an API call: no shop key comes with it.
+    const pageOf = req.method === 'GET' && /^\/pay\/(\d+)$/.exec(req.url);
+    if (pageOf) {
+      state.pageVisits.push({ id: Number(pageOf[1]),
+                              referer: req.headers.referer });
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      return res.end('<!doctype html><title>stand-in</title>'
+        + `<h1>STAND-IN RIKI PAY PAGE</h1><p id="payment">${pageOf[1]}</p>`);
+    }
     let raw = '';
     req.on('data', (c) => { raw += c; });
     req.on('end', async () => {
@@ -103,7 +114,8 @@ function standIn() {
         const id = state.nextId;
         const amount = body.amount + state.bump;
         state.created.push({ id, amount, requested: body.amount,
-                             order_id: body.order_id });
+                             order_id: body.order_id,
+                             return_url: body.return_url });
         // Both shapes the answer might have, across the run: the note says
         // only that there is a `card`.
         const card = state.cardAsObject
@@ -111,7 +123,7 @@ function standIn() {
           : '9860 0101 0202 0303';
         return send(200, { payment_id: id, amount, card,
                            expires_in: state.expiresIn,
-                           pay_url: `http://127.0.0.1:${PORT}/p/${id}` });
+                           pay_url: `http://127.0.0.1:${PORT}/pay/${id}` });
       }
       if (req.method === 'POST' && req.url === '/payment/cancel') {
         state.cancelled.push(String(body.payment_id));
@@ -297,7 +309,9 @@ const fit = (page, ids) => page.evaluate((blockIds) => {
         }
         if (size < 13) out.broken.push(`${name}: ${size}px is too small to read`);
       }
-      if (el.tagName === 'BUTTON' && (r.height < 40 || r.width < 44)) {
+      const pressed = el.tagName === 'BUTTON'
+        || (el.tagName === 'A' && el.classList.contains('btn'));
+      if (pressed && (r.height < 40 || r.width < 44)) {
         out.small.push(`${name}: ${Math.round(r.width)}x${Math.round(r.height)}`);
       }
       const own = [...el.childNodes].filter((n) => n.nodeType === 3)
@@ -478,6 +492,81 @@ const fitDetail = (f) => (fits(f) ? '' : JSON.stringify(f));
   await page.locator('#or-payauto').scrollIntoViewIfNeeded();
   await page.screenshot({ path: path.join(SHOTS, 'rikipay-open.png') });
 
+  console.log('THE WAY TO RIKI PAY\'S OWN PAGE');
+  const link = await page.$eval('#pa-link', (a) => ({
+    href: a.getAttribute('href'), target: a.target, rel: a.rel,
+    words: a.textContent.trim(),
+    box: (({ width, height }) => ({ width, height }))(a.getBoundingClientRect()),
+  }));
+  check('a link to Riki Pay\'s own page for this same payment',
+    await shown(page, 'pa-link')
+      && link.href === `http://127.0.0.1:${PORT}/pay/${one.id}`
+      && link.words.length > 0,
+    JSON.stringify(link));
+  check('that a thumb can press', link.box.height >= 40 && link.box.width >= 44,
+    `${Math.round(link.box.width)}x${Math.round(link.box.height)}`);
+  check('with a line saying it is the same payment, to be paid once',
+    await shown(page, 'pa-link-note'), await text(page, 'pa-link-note'));
+  check('it opens beside the order and carries nothing back about where it came from',
+    link.target === '_blank' && /\bnoopener\b/.test(link.rel)
+      && /\bnoreferrer\b/.test(link.rel), `${link.target} ${link.rel}`);
+  const [tab] = await Promise.all([ctx.waitForEvent('page'),
+                                   page.tap('#pa-link')]);
+  await tab.waitForLoadState('domcontentloaded');
+  const visit = riki.state.pageVisits[riki.state.pageVisits.length - 1];
+  check('tapping it opens that page in a new tab',
+    tab.url() === link.href
+      && /STAND-IN RIKI PAY PAGE/.test(await tab.textContent('body'))
+      && visit && visit.id === one.id, tab.url());
+  check('Riki Pay is not told which page the customer came from',
+    visit && visit.referer === undefined, String(visit && visit.referer));
+  check('and the new tab cannot reach back into the order page',
+    await tab.evaluate(() => window.opener === null));
+  await tab.close();
+  check('the order is still open behind it, with the same request',
+    await shown(page, 'pa-open') && riki.state.created.length === 1
+      && (await text(page, 'pa-amount')).replace(/\D/g, '') === String(price / 100 + 1));
+  check('Riki Pay was told where to send the customer back: the order page',
+    one.return_url === `${BASE}/editor/#order`, String(one.return_url));
+  check('by an address that does not name the order',
+    !String(one.return_url).includes(ref), String(one.return_url));
+  // The way back, followed in the same browser. Its status calls are kept
+  // off the server: the page being measured already spends the whole
+  // allowance, and what is being asked here is only where the address lands.
+  const back = await ctx.newPage();
+  await back.route('**/api/v1/orders/**', (route) => route.abort());
+  await back.goto(one.return_url);
+  await back.waitForSelector('#screen-order.active', { timeout: 15000 });
+  check('and that address opens this same order again',
+    (await back.textContent('#or-ref')).trim() === ref,
+    await back.textContent('#or-ref'));
+  await back.close();
+  // What Riki Pay adds to that address on the way back, if anything, is not
+  // written down. Whichever way it is added, the customer lands on the order.
+  for (const [how, address] of [
+    ['put before the name', one.return_url.replace('#', '?payment_id=7&status=paid#')],
+    ['hung on the end with "?"', `${one.return_url}?payment_id=7&status=paid`],
+    ['hung on the end with "&"', `${one.return_url}&payment_id=7`],
+  ]) {
+    const again = await ctx.newPage();
+    await again.route('**/api/v1/orders/**', (route) => route.abort());
+    await again.goto(address);
+    const landed = await again.waitForSelector('#screen-order.active',
+      { timeout: 15000 }).then(() => true, () => false);
+    check(`details ${how} do not lose the way back`,
+      landed && (await again.textContent('#or-ref')).trim() === ref, address);
+    await again.close();
+  }
+  const other = await ctx.newPage();
+  await other.route('**/api/v1/orders/**', (route) => route.abort());
+  await other.goto(`${BASE}/editor/#orders`);
+  await other.waitForSelector('#screen-start.active, #screen-order.active',
+    { timeout: 15000 }).catch(() => {});
+  check('an address that only begins the same way is not taken for it',
+    !await other.evaluate(() => document.querySelector('#screen-order')
+      .classList.contains('active')));
+  await other.close();
+
   await page.reload();
   await page.waitForSelector('#screen-order.active', { timeout: 15000 });
   await waitShown(page, 'pa-open');
@@ -594,11 +683,13 @@ const fitDetail = (f) => (fits(f) ? '' : JSON.stringify(f));
   const labPage = await lab.newPage();
   watchPage(labPage, errors);
   const LAB = 'UB-LAB22';
-  const open = (secondsLeft, extra = 0, holder = '') => ({
+  const open = (secondsLeft, extra = 0, holder = '', link = null) => ({
     state: 'open', amount_minor: 29900000 + extra, extra_minor: extra,
     seconds_left: secondsLeft,
     card: { number: '9860010102020303', holder },
+    pay_url: link,
   });
+  const linkHref = () => labPage.$eval('#pa-link', (a) => a.getAttribute('href'));
   const fake = {
     status: { human_ref: LAB, status: 'pending_payment', page_count: 16,
               amount_minor: 29900000, currency: 'UZS',
@@ -694,6 +785,107 @@ const fitDetail = (f) => (fits(f) ? '' : JSON.stringify(f));
       && !await labPage.$eval('#pa-timer', (el) => el.classList.contains('low')),
     await text(labPage, 'pa-timer'));
 
+  // The link to Riki Pay's own page: there when the server sent one, and
+  // never a button that leads nowhere — or somewhere it should not.
+  fake.status.pay_auto = open(600);
+  await openLab();
+  await waitShown(labPage, 'pa-open');
+  check('a request without a link shows no link, and no line about one',
+    !await shown(labPage, 'pa-link') && !await shown(labPage, 'pa-link-note')
+      && await linkHref() === null);
+  fake.status.pay_auto = open(600, 0, '', 'https://pay.example/pay/77');
+  await polls(1);
+  check('a link that arrives later appears with the next look',
+    await shown(labPage, 'pa-link') && await shown(labPage, 'pa-link-note')
+      && await linkHref() === 'https://pay.example/pay/77', await linkHref());
+  fake.status.pay_auto = open(600);
+  await polls(1);
+  check('and one that is withdrawn goes, address and all',
+    !await shown(labPage, 'pa-link') && !await shown(labPage, 'pa-link-note')
+      && await linkHref() === null, String(await linkHref()));
+  for (const bad of ['javascript:alert(1)', 'data:text/html,<p>x</p>',
+                     '/pay/77', 'pay.example/pay/77', 'ftp://pay.example/77',
+                     '', 77, { href: 'https://pay.example/pay/77' }]) {
+    fake.status.pay_auto = open(600, 0, '', bad);
+    await polls(1);
+    check(`something that is not a web address is never made a link: ${JSON.stringify(bad)}`,
+      !await shown(labPage, 'pa-link') && await linkHref() === null
+        && await shown(labPage, 'pa-open'), String(await linkHref()));
+  }
+  fake.status.pay_auto = open(600, 0, '', 'https://pay.example/pay/77');
+  await polls(1);
+  fake.status.pay_auto = { state: 'expired' };
+  await waitShown(labPage, 'pa-expired');
+  check('when the time is up the link goes with the card',
+    !await shown(labPage, 'pa-link') && !await shown(labPage, 'pa-open'));
+
+  // The same page the way the live site serves it: over https. Everything
+  // above ran over http, where a link to an http page is allowed — which is
+  // the one place the rule against it cannot be seen. So the editor is
+  // served here under an https address (every request for it is answered
+  // from the dev server), with the made-up order's answers as before.
+  console.log('THE SAME PAGE OVER HTTPS, AS ON THE LIVE SITE');
+  const LIVE = 'https://shop.test';
+  const live = await browser.newContext({ viewport: PHONE_SIZE, isMobile: true,
+                                          hasTouch: true });
+  await live.addInitScript((r) => {
+    localStorage.setItem('sb-lang', 'en');
+    localStorage.setItem('mb-order', JSON.stringify({
+      ref: r, phone: '+998935550177', amount_minor: 29900000,
+      currency: 'UZS', status: 'pending_payment', payment: null }));
+  }, LAB);
+  const livePage = await live.newPage();
+  watchPage(livePage, errors);
+  const liveSide = { link: 'http://pay.example/pay/77', polls: 0 };
+  await livePage.route(`${LIVE}/**`, async (route) => {
+    const req = route.request();
+    const url = new URL(req.url());
+    const json = (body) => route.fulfill({ status: 200,
+      contentType: 'application/json', body: JSON.stringify(body) })
+      .catch(() => {});
+    const auto = open(600, 0, '', liveSide.link);
+    if (url.pathname === `/api/v1/orders/${LAB}/pay`) return json({ pay_auto: auto });
+    if (url.pathname === `/api/v1/orders/${LAB}`) {
+      liveSide.polls += 1;
+      return json({ ...fake.status, pay_auto: auto });
+    }
+    const got = await live.request.fetch(BASE + url.pathname + url.search, {
+      method: req.method(), data: req.postDataBuffer() || undefined,
+      headers: req.postDataBuffer()
+        ? { 'content-type': req.headers()['content-type'] || 'application/json' }
+        : undefined,
+    });
+    return route.fulfill({ status: got.status(),
+      contentType: got.headers()['content-type'], body: await got.body() })
+      .catch(() => {});
+  });
+  const liveHref = () => livePage.$eval('#pa-link', (a) => a.getAttribute('href'));
+  const livePolls = async (n) => {
+    const from = liveSide.polls;
+    for (let i = 0; i < 200 && liveSide.polls < from + n; i++) await sleep(100);
+    await sleep(400);
+  };
+  await livePage.goto(`${LIVE}/editor/#order`);
+  await waitShown(livePage, 'pa-open');
+  check('the page is open over https, with the card and the amount',
+    await livePage.evaluate(() => location.protocol) === 'https:'
+      && (await text(livePage, 'pa-amount')).replace(/\D/g, '') === '299000',
+    await livePage.evaluate(() => location.href));
+  check('there, a link to a page that is not https is never made a link',
+    !await shown(livePage, 'pa-link') && !await shown(livePage, 'pa-link-note')
+      && await liveHref() === null, String(await liveHref()));
+  liveSide.link = 'https://pay.example/pay/77';
+  await livePolls(1);
+  check('and an https one is',
+    await shown(livePage, 'pa-link') && await liveHref() === liveSide.link,
+    String(await liveHref()));
+  liveSide.link = 'HTTP://pay.example/pay/77';
+  await livePolls(1);
+  check('however the "http" is spelt',
+    !await shown(livePage, 'pa-link') && await liveHref() === null,
+    String(await liveHref()));
+  await live.close();
+
   // The page asks once, is refused, and falls back — for every refusal.
   for (const how of ['fail', 'throttled']) {
     fake.status.pay_auto = { state: 'none' };
@@ -760,8 +952,10 @@ const fitDetail = (f) => (fits(f) ? '' : JSON.stringify(f));
   console.log('ON A PHONE, IN FIVE LANGUAGES, AT TWO WIDTHS');
   const plain = { ...fake.status };
   const states = [
-    ['open', () => { fake.status.pay_auto = open(754, 200, 'STAND IN SHOP LLC'); },
-      'pa-open', ['or-payauto']],
+    ['open', () => {
+      fake.status.pay_auto = open(754, 200, 'STAND IN SHOP LLC',
+                                  'https://pay.example/pay/1797627662');
+    }, 'pa-open', ['or-payauto']],
     ['expired', () => { fake.status.pay_auto = { state: 'expired' }; },
       'pa-expired', ['or-payauto']],
     // The plain card is drawn with the same card, so it is measured too.
@@ -784,12 +978,25 @@ const fitDetail = (f) => (fits(f) ? '' : JSON.stringify(f));
         await labPage.setViewportSize(size);
         await openLab(lang);
         await waitShown(labPage, waitFor);
-        if (name === 'open') await waitShown(labPage, 'pa-timer');
+        if (name === 'open') {
+          await waitShown(labPage, 'pa-timer');
+          await waitShown(labPage, 'pa-link');
+        }
         const f = await fit(labPage, blocks);
         results.push([size.width, f]);
         await labPage.locator(`#${blocks[0]}`).scrollIntoViewIfNeeded();
         await labPage.screenshot({
           path: path.join(SHOTS, `rikipay-${name}-${lang}-${size.width}.png`) });
+        // The open request is taller than a small phone: the picture of the
+        // screen stops above the link. A second picture is taken through a
+        // window tall enough for the whole block, at the same width — the
+        // width is what decides where the words break.
+        if (name === 'open') {
+          await labPage.setViewportSize({ width: size.width, height: 1500 });
+          await labPage.locator(`#${blocks[0]}`).scrollIntoViewIfNeeded();
+          await labPage.screenshot({
+            path: path.join(SHOTS, `rikipay-open-${lang}-${size.width}-whole.png`) });
+        }
       }
       const bad = results.filter(([, f]) => !fits(f));
       check(`${lang}, ${name}: fits 390 and 320, buttons thumb-sized, all text translated, card number on one line`,

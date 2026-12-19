@@ -270,6 +270,11 @@ The customer still transfers to a card, exactly as above. What changes:
 - the order page shows the card **Riki Pay** names, an **exact amount** — it
   can be a soʼm or two above the price, because the amount is how Riki Pay
   tells two customers apart — and a **time limit**;
+- under the card there is one more button, **Open the Riki Pay page**. It
+  opens Riki Pay's own page for the same payment — in a new tab where the
+  browser has tabs — for a customer who would rather pay from there. The
+  card and the amount on your page stay the main way; the line under the
+  button says it is the same payment and is to be paid once;
 - when the money arrives the order page says so by itself, the console shows
   "✓ Riki Pay confirmed the transfer" and the Telegram chat gets "✅ Transfer
   received". You do not open the bank app for that order. With
@@ -312,8 +317,10 @@ It is **off** until both `RIKIPAY_SHOP_ID` and `RIKIPAY_SHOP_KEY` are set.
    The phone is your own. Leave `RIKIPAY_LIVE` out. Then
    `docker compose -f docker-compose.prod.yml up -d --build`.
 4. Place an order **with that phone number**. Its order page should show
-   "Transfer exactly …", the test shop's card and a clock. An order from any
-   other number still shows your plain card.
+   "Transfer exactly …", the test shop's card, a clock and the button "Open
+   the Riki Pay page". An order from any other number still shows your plain
+   card. Tap the button: Riki Pay's page should open, with the same card
+   and the same amount.
 5. Confirm the payment in Riki Pay's panel — a test shop can do that with no
    money moving. Within a few seconds the order page says "We have received
    your transfer", and the console and the Telegram chat say the same.
@@ -329,14 +336,37 @@ docker compose -f docker-compose.prod.yml logs api | grep rikipay
 
 `rikipay.created` lists the fields Riki Pay's answer really had;
 `rikipay.create_failed` and `rikipay.callback_refused` give the reason in
-words. Three things were guessed, and the trial is what settles them:
+words.
+
+**If the button "Open the Riki Pay page" is missing** while the card and the
+amount are there, the link Riki Pay sent was not passed on. The order page
+shows that link only when it leads to the very address Riki Pay's API is on
+(`RIKIPAY_API_URL` — the same `https`, the same host, the same port), so
+that the button can never open some other site under Riki Pay's name. The
+log line `rikipay.pay_url_refused` says what was wrong (`why` — for
+instance "another host than RIKIPAY_API_URL") and which host the link
+pointed at; in `rikipay.created`, `pay_page` is `true` when a link was
+passed on. If Riki Pay serves its page from another address than its API,
+that is a small change here — say what the log line said.
+
+After paying on Riki Pay's page the customer is sent back to their order
+page. Riki Pay is told that address — `<PUBLIC_BASE_URL>/editor/#order` —
+with every request, so `PUBLIC_BASE_URL` has to be set (it already is if
+reminders work). Without it the button still works; the customer simply
+closes Riki Pay's tab and finds the order page where they left it.
+
+Four things were guessed, and the trial is what settles them:
 
 - the form of the card in the answer — a number, or a small object holding
   one. Both are read;
 - the unit of the time limit. Seconds are assumed; a limit under two
   minutes is not believed, and then no clock is shown;
 - whether Riki Pay sends a `cancel` when the time runs out. The page copes
-  either way: it counts the time down itself.
+  either way: it counts the time down itself;
+- what Riki Pay's own page does when the payment is done. It is given the
+  order page's address to return to (`return_url`); whether it uses it, and
+  whether it adds anything to it, is not written down. The order page opens
+  either way.
 
 **Going live.** Put the real shop's id and key in `deploy/.env`, set its
 callback address in the panel the same way, add `RIKIPAY_LIVE=true`, and

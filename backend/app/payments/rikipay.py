@@ -9,6 +9,10 @@ which decides everything about this integration:
   and the amount to show — possibly a few soʼm above what we asked, so that
   two customers paying the same price are still told apart. The customer has
   to send exactly that;
+* the answer also carries `pay_url`, a link to Riki Pay's own page for that
+  payment. The order page shows the card and the amount itself and offers
+  the link beside them — once `pay_page` has checked it is a link to Riki
+  Pay and to nowhere else;
 * when the money arrives Riki Pay POSTs a signed `paid` to our webhook, and
   retries after 3, 10, 30 and 60 seconds unless it gets a 200;
 * when the time runs out, or somebody cancels the payment, it POSTs a signed
@@ -29,6 +33,7 @@ import hashlib
 import hmac
 import re
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 
 import httpx
 import structlog
@@ -79,6 +84,9 @@ class Created:
     card_number: str
     card_holder: str | None
     expires_in_s: int | None
+    # Riki Pay's own page for this payment, already checked (`pay_page`), or
+    # None when the answer had no link a customer may be given.
+    pay_url: str | None
     raw: dict
 
 
@@ -294,9 +302,10 @@ def _without_key(text: str) -> str:
     return text.replace(key, "***") if key else text
 
 
-# Never kept, whoever sent them: the key is the key, and the link to Riki
-# Pay's own payment page is one nobody here is sent to — a stored URL is a
-# URL somebody opens.
+# Never kept in what is stored of an answer, whoever sent them. The key is
+# the key. The link to Riki Pay's own payment page is kept in ONE place, its
+# own column, and only after `pay_page` has checked it — a stored URL is a
+# URL somebody opens, so the one that arrived unchecked is not stored at all.
 _NOT_KEPT = frozenset({"shop_key", "pay_url"})
 
 
@@ -346,6 +355,90 @@ def _credentials() -> dict:
             "shop_key": (get_settings().rikipay_shop_key or "").strip()}
 
 
+# ---------- the link to Riki Pay's own page ----------
+
+# What Riki Pay's API allows for a URL it is sent (`return_url`), taken as
+# the limit for one it sends back too.
+URL_MAX = 500
+# The characters a URL is made of (RFC 3986) and nothing else: no spaces,
+# quotes, angle brackets or backslashes — the things that turn a link into
+# something other than a link once it is put on a page.
+_URL_CHARS = re.compile(r"[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%]+")
+_DEFAULT_PORT = {"https": 443, "http": 80}
+
+
+def _origin(url: str) -> tuple[str, str, int] | None:
+    """(scheme, host, port) of an absolute http(s) URL, or None."""
+    try:
+        parts = urlsplit(url)
+        port = parts.port
+    except ValueError:
+        return None
+    scheme = parts.scheme.lower()
+    if scheme not in _DEFAULT_PORT or not parts.hostname:
+        return None
+    return scheme, parts.hostname.lower(), port or _DEFAULT_PORT[scheme]
+
+
+def _link_or_why_not(value) -> tuple[str | None, str | None]:
+    """(the link, None) — or (None, what is wrong with it), in words short
+    enough for a log line and with nothing of the link itself in them."""
+    if not isinstance(value, str):
+        return None, "not text"
+    url = value.strip()
+    if not url:
+        return None, "empty"
+    if len(url) > URL_MAX:
+        return None, "too long"
+    if not _URL_CHARS.fullmatch(url):
+        return None, "characters no URL has"
+    try:
+        netloc = urlsplit(url).netloc
+    except ValueError:
+        # A stray "[" is enough for that. Refused like any other: nothing a
+        # link can be is allowed to cost the request.
+        return None, "not a URL"
+    if "@" in netloc:
+        return None, "a user@ part"
+    ours = _origin(get_settings().rikipay_api_url)
+    if ours is None:
+        return None, "RIKIPAY_API_URL is not an http(s) URL"
+    theirs = _origin(url)
+    if theirs is None:
+        return None, "not an http(s) URL"
+    for part, mine, its in zip(("scheme", "host", "port"), ours, theirs):
+        if mine != its:
+            return None, f"another {part} than RIKIPAY_API_URL"
+    return url, None
+
+
+def pay_page(value) -> str | None:
+    """Riki Pay's own page for a payment, if it is a link a customer may be
+    given — otherwise None, and the order page simply shows no link.
+
+    The value arrives in an untyped answer and ends up as something a
+    customer taps, so it is held to one rule that needs no list to keep up
+    to date: it must lead to THE SAME PLACE THE ANSWER CAME FROM. Same
+    scheme, same host, same port as `RIKIPAY_API_URL` — which is https on
+    the live server — and no `user@` part, which is how a link is made to
+    read as one site and open another. Riki Pay serves its payment page
+    from the address its API is on (`/pay/{payment_id}` in its OpenAPI
+    document); a link to anywhere else is not that page.
+    """
+    return _link_or_why_not(value)[0]
+
+
+def _host_of(value) -> str | None:
+    """For a log line about a link that was refused: where it pointed, and
+    nothing else of it — a payment link is the payment's address."""
+    if not isinstance(value, str):
+        return None
+    try:
+        return (urlsplit(value.strip()).hostname or "")[:120] or None
+    except ValueError:
+        return None
+
+
 def _read_card(data: dict) -> tuple[str, str | None]:
     """The card to pay to. The note says the answer has a `card`; whether
     that is the number or a little object with the number in it is not
@@ -389,18 +482,38 @@ def _read_created(data: dict) -> Created:
     expires = _whole(data.get("expires_in"))
     if expires is not None and expires <= 0:
         expires = None      # no clock is shown; the request stays open
+
+    link, why_not = _link_or_why_not(data.get("pay_url"))
+    if link is None and data.get("pay_url") not in (None, ""):
+        # The card and the amount are still good, so the request is too: the
+        # page shows them and no link. Said here — what was wrong with it
+        # and where it pointed, never the link — because a button that does
+        # not appear would otherwise have no reason anybody could find.
+        log.warning("rikipay.pay_url_refused", payment_id=payment_id,
+                    why=why_not, host=_host_of(data.get("pay_url")))
     return Created(payment_id=payment_id, amount_sum=amount,
                    card_number=number, card_holder=holder,
-                   expires_in_s=expires, raw=kept(data))
+                   expires_in_s=expires, pay_url=link, raw=kept(data))
 
 
-async def create_payment(amount_sum: int, order_ref: str) -> Created:
+async def create_payment(amount_sum: int, order_ref: str,
+                         return_url: str | None = None) -> Created:
     """Ask Riki Pay to expect `amount_sum` soʼm for `order_ref`.
+
+    `return_url` is where Riki Pay's own page sends the customer back to. It
+    is left out rather than sent empty, over-long or not a whole http(s)
+    address: the field is optional there, a request refused over a courtesy
+    would cost the customer the whole of Riki Pay, and half an address
+    (`PUBLIC_BASE_URL` typed without its `https://`) would send somebody who
+    has just paid to a page that does not exist.
 
     Raises RikiPayError for every way this can fail to produce a card and an
     amount — no network, a refusal, an answer in a shape nobody promised.
     """
     body = {**_credentials(), "amount": amount_sum, "order_id": order_ref}
+    if (return_url and len(return_url) <= URL_MAX
+            and _origin(return_url) is not None):
+        body["return_url"] = return_url
     try:
         async with _client(CREATE_TIMEOUT_S) as client:
             resp = await client.post("/payment/create", json=body)

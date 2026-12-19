@@ -68,6 +68,11 @@ class PaymentAttempt(Base):
     amount_minor: Mapped[int | None] = mapped_column(sa.BigInteger, nullable=True)
     card_number: Mapped[str | None] = mapped_column(sa.String(40), nullable=True)
     card_holder: Mapped[str | None] = mapped_column(sa.String(120), nullable=True)
+    # The provider's own page for this request, for the customer who would
+    # rather pay there. Stored only once it has been checked to lead to the
+    # provider and nowhere else (`payments.rikipay.pay_page`), and at most
+    # as long as that check allows.
+    pay_url: Mapped[str | None] = mapped_column(sa.String(500), nullable=True)
     expires_at: Mapped[datetime | None] = mapped_column(
         sa.DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True))

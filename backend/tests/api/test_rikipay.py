@@ -28,6 +28,7 @@ import asyncio
 import hashlib
 import hmac
 import json
+import sys
 import uuid
 from datetime import UTC, datetime, timedelta
 
@@ -90,7 +91,7 @@ class FakeRikiPay:
                 "amount": body["amount"] + self.bump,
                 "card": self.card,
                 "expires_in": self.expires_in,
-                "pay_url": f"https://pay.example/p/{self.next_id}",
+                "pay_url": f"https://riki.test/pay/{self.next_id}",
                 **self.extra,
             })
         if request.url.path == "/payment/cancel":
@@ -113,7 +114,7 @@ class FakeRikiPay:
 
 def _switch_on(monkeypatch, **env) -> None:
     settings = {"RIKIPAY_SHOP_ID": str(SHOP), "RIKIPAY_SHOP_KEY": KEY,
-                "RIKIPAY_API_URL": "http://riki.test", "RIKIPAY_LIVE": "true",
+                "RIKIPAY_API_URL": "https://riki.test", "RIKIPAY_LIVE": "true",
                 **env}
     for name, value in settings.items():
         monkeypatch.setenv(name, value)
@@ -167,6 +168,44 @@ def clock(monkeypatch):
         shift["by"] += timedelta(seconds=seconds)
 
     return forward
+
+
+@pytest.fixture
+def logs():
+    """Every log line the application writes while the test runs.
+
+    `structlog.testing.capture_logs` by itself is not enough here. The app
+    caches each module's logger the first time it is used
+    (`cache_logger_on_first_use`), and a cached logger never sees the
+    capture: the list comes back empty, and every "X is not in the log"
+    passes without having looked at anything. So the caches are dropped on
+    the way in — and again on the way out, or those loggers would go on
+    writing into this test's list for the rest of the run.
+
+    Proved every time rather than trusted: a line is written through the
+    application's own logger, and it has to arrive.
+    """
+    lazy = type(structlog.get_logger())
+
+    def forget() -> None:
+        for name, module in list(sys.modules.items()):
+            if name == "app" or name.startswith("app."):
+                for value in list(vars(module).values()):
+                    if isinstance(value, lazy):
+                        vars(value).pop("bind", None)
+
+    forget()
+    try:
+        with structlog.testing.capture_logs() as captured:
+            wire.log.info("capture.probe")
+            assert [entry["event"] for entry in captured] == [
+                "capture.probe"], (
+                "the log capture sees nothing, so every 'not in the log' "
+                "check in this file would pass blind")
+            captured.clear()
+            yield captured
+    finally:
+        forget()
 
 
 # ---------- helpers ----------
@@ -363,7 +402,8 @@ class TestAskingForAPayment:
         await seeded(client, db)
         await asked(client, "UB-SEED2")
         assert riki.created == [{"shop_id": SHOP, "shop_key": KEY,
-                                 "amount": PRICE_SUM, "order_id": "UB-SEED2"}]
+                                 "amount": PRICE_SUM, "order_id": "UB-SEED2",
+                                 "return_url": "http://test/editor/#order"}]
 
     async def test_what_was_asked_and_answered_is_written_down(
             self, client, db, riki):
@@ -612,11 +652,32 @@ class TestReadingAnAnswer:
         assert wire._read_created(_answer(expires_in=expires)
                                   ).expires_in_s == expected
 
-    def test_the_link_to_riki_pays_own_page_is_not_kept(self, riki):
-        """Nobody is sent to it, and a stored URL is one somebody opens."""
-        created = wire._read_created(_answer(pay_url="https://pay.example/x"))
+    def test_the_link_to_riki_pays_own_page_is_kept_apart_from_the_rest(
+            self, riki):
+        """In one place and checked. What is stored of the answer as it
+        arrived never has it: a stored URL is one somebody opens."""
+        created = wire._read_created(_answer(pay_url="https://riki.test/pay/77"))
+        assert created.pay_url == "https://riki.test/pay/77"
         assert "pay_url" not in created.raw
         assert created.raw["payment_id"] == 77
+        refused = wire._read_created(_answer(pay_url="https://pay.example/x"))
+        assert refused.pay_url is None
+        assert "pay_url" not in refused.raw
+
+    def test_the_link_must_lead_where_the_answer_came_from(self, monkeypatch):
+        """The rule is "the same place", not a list of good addresses: a
+        development stand-in on plain http is held to its own address in
+        exactly the same way the live service is held to its https one."""
+        _switch_on(monkeypatch, RIKIPAY_API_URL="http://127.0.0.1:9433/")
+        assert wire.pay_page("http://127.0.0.1:9433/pay/5") == (
+            "http://127.0.0.1:9433/pay/5")
+        assert wire.pay_page("http://127.0.0.1:9434/pay/5") is None
+        assert wire.pay_page("https://127.0.0.1:9433/pay/5") is None
+        assert wire.pay_page("http://localhost:9433/pay/5") is None
+        # An address that is not one leads nowhere, so nothing matches it.
+        _switch_on(monkeypatch, RIKIPAY_API_URL="riki.test")
+        assert wire.pay_page("https://riki.test/pay/5") is None
+        get_settings.cache_clear()
 
     def test_an_answer_that_quotes_the_key_back_is_kept_without_it(
             self, riki):
@@ -729,29 +790,35 @@ class TestAnUnusableAnswer:
             "failed", "open"]
 
     async def test_an_error_that_quotes_the_key_is_kept_without_it(
-            self, client, db, riki):
+            self, client, db, riki, logs):
         riki.create_answer = lambda body: httpx.Response(
             400, json={"detail": f"shop_key {body['shop_key']} is not valid"})
         await seeded(client, db)
-        with structlog.testing.capture_logs() as logs:
-            await asked(client, "UB-SEED2")
+        await asked(client, "UB-SEED2")
         [attempt] = await attempts_of(db, "UB-SEED2")
         assert KEY not in attempt.note
         assert "***" in attempt.note
+        # The line that says why it failed is there, and says it without it.
+        [failed] = [entry for entry in logs
+                    if entry["event"] == "rikipay.create_failed"]
+        assert "***" in failed["reason"]
         assert KEY not in repr(logs)
 
     async def test_the_key_is_never_stored_or_logged_on_the_way_through(
-            self, client, db, riki, telegram):
+            self, client, db, riki, telegram, logs):
         """Asked, answered (with the request echoed back), paid, replayed,
         refused: the key appears in no row and no log line."""
         riki.extra = {"shop_key": KEY, "echo": {"shop_key": KEY}}
         ref = await checked_out(client, db)
-        with structlog.testing.capture_logs() as logs:
-            await asked(client, ref)
-            await deliver(client, {**callback(ref, 1001, PRICE_SUM),
-                                   "sign": "0" * 64})
-            await deliver(client, callback(ref, 1001, PRICE_SUM))
-            await deliver(client, callback(ref, 1001, PRICE_SUM))
+        logs.clear()
+        await asked(client, ref)
+        await deliver(client, {**callback(ref, 1001, PRICE_SUM),
+                               "sign": "0" * 64})
+        await deliver(client, callback(ref, 1001, PRICE_SUM))
+        await deliver(client, callback(ref, 1001, PRICE_SUM))
+        # Every step did write its line — so the next one is a real look.
+        assert {"rikipay.created", "rikipay.callback_refused",
+                "rikipay.paid"} <= {entry["event"] for entry in logs}
         assert KEY not in repr(logs)
         for attempt in await attempts_of(db, ref):
             assert KEY not in json.dumps(attempt.raw or {})
@@ -761,6 +828,246 @@ class TestAnUnusableAnswer:
         for message in (await db.execute(select(OutboxMessage))).scalars():
             assert KEY not in json.dumps(message.payload)
         assert KEY not in "\n".join(telegram)
+
+
+# =====================================================================
+# The link to Riki Pay's own page
+# =====================================================================
+
+NOT_RIKI_PAYS_PAGE = [
+    "http://riki.test/pay/1001",                 # the answer came over https
+    "https://evil.example/pay/1001",
+    "https://riki.test.evil.example/pay/1001",
+    "https://riki.test@evil.example/pay/1001",   # reads as one, opens another
+    "https://evil.example@riki.test/pay/1001",
+    "https://@riki.test/pay/1001",
+    "https://riki.test:8443/pay/1001",
+    "https://riki.test./pay/1001",
+    "javascript:alert(document.cookie)",
+    "data:text/html,<script>alert(1)</script>",
+    "//riki.test/pay/1001",
+    "/pay/1001",
+    "riki.test/pay/1001",
+    "https:riki.test/pay/1001",
+    "https://riki.test/pay/1001 onmouseover=alert(1)",
+    'https://riki.test/"><script>alert(1)</script>',
+    "https://riki.test\\@evil.example/",
+    "https://evil.example\\@riki.test/",
+    "https://riki.test/pay/тест",
+    "https://riki.test/" + "a" * 500,
+    # Not URLs at all. Python's own parser raises on the first two, and a
+    # link that cannot be read must cost the link, never the request.
+    "https://[riki.test/pay/1001",
+    "https://riki.test]/pay/1001",
+    "https://[::1]/pay/1001",
+    "https://riki.test:99999/pay/1001",
+    "https://riki.test:https/pay/1001",
+    "https://riki%2etest/pay/1001",
+    "https://evil.example#@riki.test/pay/1001",
+    "https://evil.example?@riki.test/pay/1001",
+    "ftp://riki.test/pay/1001",
+    "   ",
+    "",
+    1001,
+    10.5,
+    True,
+    ["https://riki.test/pay/1001"],
+    {"href": "https://riki.test/pay/1001"},
+]
+
+
+class TestTheLinkToRikiPaysOwnPage:
+    """The order page shows the card and the amount itself. The link is an
+    extra, for the customer who would rather look at Riki Pay's own page —
+    and since it arrives in an untyped answer and ends up under somebody's
+    thumb, it is passed on only when it leads where the answer came from."""
+
+    async def test_it_is_handed_to_the_page_and_kept_with_the_request(
+            self, client, db, riki):
+        await seeded(client, db)
+        got = await asked(client, "UB-SEED2")
+        assert got["pay_url"] == "https://riki.test/pay/1001"
+        assert (await status_of(client, "UB-SEED2")
+                )["pay_auto"]["pay_url"] == "https://riki.test/pay/1001"
+        [attempt] = await attempts_of(db, "UB-SEED2")
+        assert attempt.pay_url == "https://riki.test/pay/1001"
+        # One place, checked — never also as it arrived.
+        assert "pay_url" not in json.dumps(attempt.raw)
+
+    async def test_an_answer_without_one_is_a_request_without_one(
+            self, client, db, riki):
+        riki.create_answer = lambda body: httpx.Response(200, json={
+            "payment_id": 5, "amount": body["amount"], "card": CARD,
+            "expires_in": 900})
+        await seeded(client, db)
+        got = await asked(client, "UB-SEED2")
+        assert got["state"] == "open"
+        assert got["pay_url"] is None
+        [attempt] = await attempts_of(db, "UB-SEED2")
+        assert attempt.pay_url is None
+
+    @pytest.mark.parametrize("link", NOT_RIKI_PAYS_PAGE)
+    async def test_a_link_to_anywhere_else_is_not_passed_on(
+            self, client, db, riki, link):
+        """And nothing else is lost with it: the card and the amount in the
+        same answer are still good, so the request is too."""
+        riki.extra = {"pay_url": link}
+        await seeded(client, db)
+        got = await asked(client, "UB-SEED2")
+        assert got["state"] == "open"
+        assert got["card"]["number"] == CARD_DIGITS
+        assert got["pay_url"] is None
+        assert (await status_of(client, "UB-SEED2")
+                )["pay_auto"]["pay_url"] is None
+        [attempt] = await attempts_of(db, "UB-SEED2")
+        assert (attempt.status, attempt.pay_url) == ("open", None)
+
+    @pytest.mark.parametrize("link", [
+        "https://riki.test/pay/1001?lang=uz#top",
+        "https://RIKI.test:443/pay/1001",
+        "  https://riki.test/pay/1001\n",
+    ])
+    async def test_the_same_address_written_another_way_is_still_it(
+            self, client, db, riki, link):
+        riki.extra = {"pay_url": link}
+        await seeded(client, db)
+        assert (await asked(client, "UB-SEED2"))["pay_url"] == link.strip()
+
+    async def test_a_refused_link_is_said_in_the_log_by_its_host_only(
+            self, client, db, riki, logs):
+        """A link that never appears needs a reason somebody can find — and
+        a payment link is the payment's address, so the reason is where it
+        pointed and what was wrong with it, and nothing more of it."""
+        riki.extra = {"pay_url": "https://evil.example/pay/token-4f9a7c"}
+        await seeded(client, db)
+        await asked(client, "UB-SEED2")
+        [refused] = [entry for entry in logs
+                     if entry["event"] == "rikipay.pay_url_refused"]
+        assert refused["host"] == "evil.example"
+        assert refused["why"] == "another host than RIKIPAY_API_URL"
+        assert refused["payment_id"] == "1001"
+        assert "token-4f9a7c" not in repr(logs)
+
+    @pytest.mark.parametrize("link,why,host", [
+        # The three a first trial is most likely to meet: Riki Pay's page
+        # on plain http, on another name, or on another port than its API.
+        ("http://riki.test/pay/token-4f9a7c",
+         "another scheme than RIKIPAY_API_URL", "riki.test"),
+        ("https://pay.riki.test/pay/token-4f9a7c",
+         "another host than RIKIPAY_API_URL", "pay.riki.test"),
+        ("https://riki.test:8443/pay/token-4f9a7c",
+         "another port than RIKIPAY_API_URL", "riki.test"),
+        ("https://shop@riki.test/pay/token-4f9a7c", "a user@ part",
+         "riki.test"),
+        ("/pay/token-4f9a7c", "not an http(s) URL", None),
+        ("https://[riki.test/pay/token-4f9a7c", "not a URL", None),
+        ("https://riki.test/pay/token-4f9a7c?" + "a" * 500, "too long",
+         "riki.test"),
+        ("https://riki.test/pay/token-4f9a7c <b>", "characters no URL has",
+         "riki.test"),
+        (1001, "not text", None),
+    ])
+    async def test_the_log_says_what_was_wrong_with_a_refused_link(
+            self, client, db, riki, logs, link, why, host):
+        """So that a button which does not appear on the first trial needs
+        one look at the log and no guessing — still without the link."""
+        riki.extra = {"pay_url": link}
+        await seeded(client, db)
+        assert (await asked(client, "UB-SEED2"))["pay_url"] is None
+        [refused] = [entry for entry in logs
+                     if entry["event"] == "rikipay.pay_url_refused"]
+        assert (refused["why"], refused["host"]) == (why, host)
+        assert "token-4f9a7c" not in repr(logs)
+
+    async def test_a_link_that_is_passed_on_is_not_written_to_the_log(
+            self, client, db, riki, logs):
+        await seeded(client, db)
+        await asked(client, "UB-SEED2")
+        assert "riki.test/pay" not in repr(logs)
+        [created] = [entry for entry in logs
+                     if entry["event"] == "rikipay.created"]
+        assert created["pay_page"] is True
+        assert [entry for entry in logs
+                if entry["event"] == "rikipay.pay_url_refused"] == []
+
+    async def test_no_link_at_all_is_not_a_refusal(self, client, db, riki,
+                                                   logs):
+        riki.extra = {"pay_url": None}
+        await seeded(client, db)
+        assert (await asked(client, "UB-SEED2"))["pay_url"] is None
+        assert [entry for entry in logs
+                if entry["event"] == "rikipay.pay_url_refused"] == []
+        [created] = [entry for entry in logs
+                     if entry["event"] == "rikipay.created"]
+        assert created["pay_page"] is False
+
+    async def test_it_goes_when_the_request_does(self, client, db, riki,
+                                                 clock):
+        """A link to a request whose time is up is a link to nothing."""
+        await seeded(client, db)
+        await asked(client, "UB-SEED2")
+        clock(1000)
+        assert (await status_of(client, "UB-SEED2")
+                )["pay_auto"] == {"state": "expired"}
+        # The next request brings its own.
+        again = await asked(client, "UB-SEED2")
+        assert again["pay_url"] == "https://riki.test/pay/1002"
+
+    async def test_riki_pay_is_told_where_to_send_the_customer_back(
+            self, client, db, riki, monkeypatch):
+        """Its own page needs a way back to the order. The order page opens
+        the order this browser placed, so the link does not name it: the
+        reference travels as `order_id` and nowhere else."""
+        monkeypatch.setenv("PUBLIC_BASE_URL", "https://shop.test/")
+        get_settings.cache_clear()
+        await seeded(client, db)
+        await asked(client, "UB-SEED2")
+        assert riki.created[0]["return_url"] == "https://shop.test/editor/#order"
+        assert "UB-SEED2" not in riki.created[0]["return_url"]
+
+    @pytest.mark.parametrize("base", [
+        "", "https://shop.test/" + "a" * 500,
+        "shop.test",                # typed without its https://
+        "//shop.test", "ftp://shop.test", "https://",
+    ])
+    async def test_no_way_back_is_sent_rather_than_a_broken_one(
+            self, client, db, riki, monkeypatch, base):
+        """No public address, one too long for Riki Pay to take, or one that
+        is not a whole http(s) address: the field is optional there, a
+        request refused over a courtesy would cost the customer the whole of
+        Riki Pay, and half an address would send somebody who has just paid
+        to a page that does not exist."""
+        monkeypatch.setenv("PUBLIC_BASE_URL", base)
+        get_settings.cache_clear()
+        await seeded(client, db)
+        assert (await asked(client, "UB-SEED2"))["state"] == "open"
+        assert "return_url" not in riki.created[0]
+
+    @pytest.mark.parametrize("base,way_back", [
+        ("", None),
+        ("https://shop.test", "https://shop.test/editor/#order"),
+        ("https://shop.test/", "https://shop.test/editor/#order"),
+    ])
+    def test_the_way_back_is_a_whole_address_or_none(
+            self, riki, monkeypatch, base, way_back):
+        """Said of the address itself, apart from what is done with it: the
+        sending refuses half an address too, so without this a way back of
+        "/editor/#order" would be made here and nobody would see."""
+        # `riki` for its clean-up: the settings read here are let go of
+        # when the test ends, not left for whichever test runs next.
+        monkeypatch.setenv("PUBLIC_BASE_URL", base)
+        get_settings.cache_clear()
+        assert svc._return_url() == way_back
+
+    async def test_a_payment_this_server_never_opened_has_no_link(
+            self, client, db, riki):
+        """Nothing was ever answered to us about it, so there is nothing
+        that could have been checked."""
+        await seeded(client, db, status="rendered", provider="dev")
+        resp = await deliver(client, callback("UB-SEED2", 5555, PRICE_SUM))
+        assert resp.status_code == 200, resp.text
+        [attempt] = await attempts_of(db, "UB-SEED2")
+        assert (attempt.status, attempt.pay_url) == ("paid", None)
 
 
 # =====================================================================

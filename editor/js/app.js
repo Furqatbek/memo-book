@@ -2,13 +2,13 @@
    All geometry mirrors the backend (backend/app/domain/geometry.py):
    trim 148x210mm, bleed 3mm (canvas 154x216), safe margin 5mm inside trim.
    Coordinates are millimetres with the origin at the trim top-left. */
-import * as api from './api.js?v=20261218b';
-import { LANG_NAMES, applyStatic, fmtAmount, has, initLang, lang, setLang, t } from './i18n.js?v=20261218b';
+import * as api from './api.js?v=20261219a';
+import { LANG_NAMES, applyStatic, fmtAmount, has, initLang, lang, setLang, t } from './i18n.js?v=20261219a';
 import { STICKER_CATEGORIES, STICKERS } from './stickers.js?v=20260826';
 import { DEFAULT_LAYOUT, LAYOUTS } from './layouts.js?v=20260826';
 import { COVER_TEMPLATES, COVER_TEMPLATE_IDS, DEFAULT_COVER_TEMPLATE, FULL_COVER_RECT }
   from './cover-templates.js?v=20260824';
-import { makeJobs, runJobs } from './upload.js?v=20261218b';
+import { makeJobs, runJobs } from './upload.js?v=20261219a';
 
 const BLEED = 3, TRIM_W = 148, TRIM_H = 210, SAFE = 5;
 /* Every interior page is bound along one edge, and paper curves into the
@@ -4744,6 +4744,25 @@ function tickPayClock() {
   el.classList.toggle('low', left < 120);
 }
 
+/* The link to Riki Pay's own page, or '' for anything that is not one.
+   The server only passes on a link it has held to Riki Pay's own address.
+   Checked again here for the one thing a link on this page must never be:
+   something that runs instead of opening. */
+function payPageHref(value) {
+  if (typeof value !== 'string' || !value) return '';
+  let url;
+  try {
+    url = new URL(value);
+  } catch (e) {
+    return '';
+  }
+  if (url.protocol === 'https:') return url.href;
+  // Plain http only where this page is on plain http itself: a developer's
+  // machine, with a stand-in for Riki Pay beside it.
+  if (url.protocol === 'http:' && location.protocol === 'http:') return url.href;
+  return '';
+}
+
 function renderPayOpen(a) {
   const amount = $('pa-amount');
   amount.textContent = fmtAmount(a.amount_minor);
@@ -4760,6 +4779,14 @@ function renderPayOpen(a) {
   const digits = String((a.card && a.card.number) || '').replace(/[^0-9]/g, '');
   $('pa-number').textContent = (digits.match(/.{1,4}/g) || []).join(' ');
   $('pa-holder').textContent = (a.card && a.card.holder) || '';
+  // Riki Pay's own page for the same payment: there when the server sent a
+  // link, gone when it did not — never a button that leads nowhere.
+  const link = $('pa-link');
+  const href = payPageHref(a.pay_url);
+  link.classList.toggle('hidden', !href);
+  $('pa-link-note').classList.toggle('hidden', !href);
+  if (href) link.href = href;
+  else link.removeAttribute('href');
   showPayAuto('open');
 
   const timer = $('pa-timer');
@@ -5279,9 +5306,16 @@ async function init() {
  * there is nothing stored — which is not an edge case but the ordinary one:
  * the customer who ordered on their phone and is now looking on a laptop
  * has no `mb-order` here, and the lookup is exactly what they need.
+ *
+ * `#order` is also where Riki Pay is asked to send a customer back to after
+ * its own page (`return_url`, A114 continued).
  */
 function applyHashRoute() {
-  const hash = location.hash;
+  // Only the name counts. A payment page that sends the customer back here
+  // may hang its own details on the end of the address it was given
+  // (`#order?payment_id=…`), and somebody who has just paid must still land
+  // on their order, not on "What kind of book are you making?".
+  const hash = location.hash.split(/[?&]/)[0];
   if (hash !== '#order' && hash !== '#track') return;
   const saved = load('mb-order');
   if (hash === '#order' && saved) {

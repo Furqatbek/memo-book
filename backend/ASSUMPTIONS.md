@@ -3816,7 +3816,8 @@ not used. The card, the amount and the clock are on RS Pixel's order page
 instead: five languages, the receipt upload still there as a fallback, and
 no second site between the customer and the order they are looking at. If
 the trial shows Riki Pay only matches a transfer when its own page was
-opened, a link to it is a small addition.
+opened, a link to it is a small addition. *(Changed the next day: the link
+is now shown beside the card — "A114, continued", below.)*
 
 *What is assumed about Riki Pay and cannot be checked from here.* All of
 this was built from the note and from the OpenAPI document Riki Pay
@@ -3913,3 +3914,140 @@ the amount", the way A84's own case was.
   is mine and wants a native reader.
 - The live site still serves the October build. Neither this nor anything
   else committed since is there until the deploy is run.
+
+**A114, continued — the link to Riki Pay's own page (2026-12-19).** Asked
+the day after: "add the Riki Pay page link too". A114 left the link out on
+purpose and called it "a small addition" if it were wanted; this is it. The
+paragraph above that says the `pay_url` "is not stored and not used" is no
+longer true, and the last of A114's open questions is half answered (below).
+
+*What the customer sees.* Under the card, the amount and the clock there is
+one more button, "Open the Riki Pay page", and a quiet line under it: "This
+is the same payment, on the Riki Pay page — pay only once." Nothing else on
+the page moved. The card and the amount are still the way to pay, on RS
+Pixel's own page, in five languages; the button is for the customer who
+would rather look at Riki Pay's page. It is asked to open beside the order
+(`target="_blank"`), so the order stays open behind it, and with
+`rel="noopener noreferrer"`, so Riki Pay's page is not told which page the
+customer came from and cannot reach back into it. The line does not promise
+a new tab: a browser inside another app may open the link in place, and
+then the way back is the back button or the address below.
+
+*Which links are shown.* The link arrives in an untyped answer and ends up
+under a customer's thumb, so it is held to one rule that needs no list to
+keep up to date: it must lead to the place the answer came from. The same
+scheme, host and port as `RIKIPAY_API_URL` (https on the live server), no
+`user@` part, at most 500 characters, and nothing in it but the characters
+a URL is made of. Riki Pay's OpenAPI document has its payment page at
+`/pay/{payment_id}` on the API's own address, so the real link should pass.
+A link that does not is dropped and nothing else is lost: the request still
+opens, the card and the amount are shown, there is simply no button — and
+`rikipay.pay_url_refused` in the log says what was wrong with it ("another
+host than RIKIPAY_API_URL", "another scheme…", "another port…") and which
+host it pointed at, so that a button missing on the first trial needs one
+look at the log and no guessing.
+
+Why check a link when the card in the same answer is believed as it comes:
+a wrong card is Riki Pay's own mistake and costs one transfer that can be
+traced; a link can open any page at all under Riki Pay's name, including
+one that asks for the customer's own card. The page checks once more for
+the one thing a link there must never be — anything but `https`, or plain
+`http` only when the page itself is on plain `http` (a developer's machine).
+
+*Where it is kept.* In its own column, `payment_attempts.pay_url`, and only
+after the check; never in `raw`, where the rest of the answer is kept, and
+never in a log line — `rikipay.created` says `pay_page: true` or `false`,
+and a refusal gives the reason and the host and nothing more of the link,
+because a payment's link is the payment's address. The column is migration
+0023, a new revision rather than a line added to 0022: 0022 is pushed and
+may already have run on the server, which would then never get the column.
+
+*The way back.* Riki Pay's `return_url` is now sent with every request:
+`<PUBLIC_BASE_URL>/editor/#order`. The order's reference is not in it — the
+order page opens the order this browser placed, and a reference in an
+address handed to another service is a reference in that service's logs.
+It is left out when `PUBLIC_BASE_URL` is empty, is not a whole http(s)
+address, or would make the address longer than the 500 characters Riki Pay
+takes: the field is optional there, and a request refused over a courtesy
+would cost the customer the whole of Riki Pay. What Riki Pay does with the
+address is not written down. In case it hangs its own details on the end,
+the page now reads `#order?…` and `#order&…` as `#order`; it used to compare
+the whole fragment, and somebody who had just paid would have landed on
+"What kind of book are you making?".
+
+*What this says about A114's last open question* — "that matching does not
+need the customer to have opened Riki Pay's page". The PHP sample that came
+with the request has, beside its redirect to `pay_url`, the comment "yoki
+$pay['card'] va $pay['amount'] ni o'zingiz ko'rsating": or show the card
+and the amount yourself. So showing them on our own page is a way Riki Pay
+itself names, and the link is an extra rather than a repair. It is still a
+comment in a sample; the trial is what settles it.
+
+*Two faults found on the way, one of them in A114.*
+
+- Two of A114's tests could not fail. They say the shop key is never
+  written to the log, and they captured the log with
+  `structlog.testing.capture_logs()` — which captured nothing, because the
+  app keeps its loggers once made (`cache_logger_on_first_use`), so "the
+  key is not in the log" was being said of an empty list. A114's "all 68
+  are noticed" stands, but for the mutant "an error answer is logged with
+  the key in it" it was the assertion beside it, on the stored note, that
+  noticed. The tests now go through a fixture that lets go of the kept
+  loggers, proves with a line of its own that it captures, and each first
+  finds the lines it expects before it says what is not in them. With a
+  capture that works, the key is not in the log.
+- In this change: a link that is not a URL at all — `https://[riki.test/…`,
+  a stray bracket — made Python's URL parser raise inside the check, where
+  nothing catches it. The request would have answered 500 and left a
+  payment open at Riki Pay, over a link nobody needed. It was found by a
+  broken rule that changed nothing ("something that is not text is turned
+  into text"), which made me look at what else the function took for
+  granted. Such a link is now refused like any other, and the refusal list
+  in the tests has the two spellings that raise.
+
+**Checked:** the 267 cases in `tests/api/test_rikipay.py` (201 before),
+against the stand-in: all 267 on PostgreSQL 16, and on SQLite all but the
+two that need real row locks. The rules of the link broken one at a time.
+On the server 35 of them — which links pass, where the link is kept, what
+the log says, the way back, and the two log checks that used to see
+nothing: the tests notice all 35. They did not at first. One broken rule
+changed nothing — that is what led to the bracket fault above, and the
+reason now written to the log is what makes it show. One rule turned out
+to be held in two places (`_return_url` and the sending both refuse a
+missing address) and got a test of its own. On the page nine — any scheme
+made a link, plain http on an https page, something that is not an address
+used as it came, the link or its address or its line staying after the
+server stops sending one, no `rel`, no new tab, the fragment compared
+whole: the browser check notices all nine. Migration 0023 on PostgreSQL 16:
+up, `alembic check`, down to 0022 and up again, down to base. The whole
+backend suite: 1923 passed and 3 skipped on PostgreSQL 16, which is what CI
+runs; 1921 passed and 5 skipped on SQLite. `ruff check app tests scripts`.
+In a browser, `checks/rikipay.js`, 116 points in trust-first mode and 117
+in wait mode: on a real order through the stand-in the link is there, is
+thumb-sized, opens the stand-in's page in a new tab that is told nothing
+about where it came from and cannot reach back, and the order is still
+open behind it with the same single request; the way back is followed in
+the same browser in each of the shapes it may come back in; a made-up
+order shows the link arriving, being withdrawn, and being anything but a
+web address; the same page is served under an https address for the one
+rule that cannot be seen over http; and all five languages at 390 and
+320 px with the button in place. Its words were measured at 320, 344, 360,
+390 and 430 px: one line everywhere except Russian and Uzbek Cyrillic at
+320 px, where they take two, balanced, with "Riki Pay" in one piece. The
+whole browser suite: 54 of 55 in trust-first mode, and `ordersadmin` with
+`rikipay` again in wait mode.
+
+**Not done.**
+
+- Still nothing tried against the real service. Where `pay_url` really
+  points, and what Riki Pay's page does when the payment is done, are for
+  the trial: `docs/deployment.md` says what to look for. If Riki Pay serves
+  its page from another host than its API there will be no button, the log
+  will name the host, and letting that host through is then a small,
+  deliberate change.
+- Not tried on a real phone, and not inside Telegram's or Instagram's own
+  browser, where a link asked to open in a new tab may open in place.
+- The console does not show the link. The operator has no use for a
+  customer's payment page, and the fewer places it is shown the better.
+- The Uzbek (both scripts) and Karakalpak wording of the two new lines is
+  mine and wants a native reader.

@@ -1550,6 +1550,20 @@ a.brand:hover { color: var(--primary); }
   font-variant-numeric: tabular-nums; font-weight: 600;
 }
 .pa-timer.low { border-color: #e2a54a; background: #fff7e8; }
+/* The way to Riki Pay's own page. A button to look at, because it is a
+   thumb's target like the two copy buttons; quieter than them in what it
+   says, because the card above is the way to pay and this is the other. */
+.pa-link {
+  display: inline-flex; align-items: center; justify-content: center;
+  gap: 8px; text-decoration: none; color: var(--primary);
+  border-color: #c9d8f8;
+}
+.pa-link svg { flex: none; }
+/* On the narrowest phones the words take two lines in Russian and in Uzbek
+   Cyrillic. Left alone they break as "…Riki / Pay"; balanced, the two lines
+   come out even and the name stays in one piece. A browser that does not
+   know the rule simply breaks where it always did. */
+.pa-link span { text-wrap: balance; }
 /* "We have received your transfer": the sentence the customer came back to
    this page to read. A notice in its own right, where the card was — not a
    footnote under it. */

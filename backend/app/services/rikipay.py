@@ -201,6 +201,9 @@ def _open_view(order: Order, attempt: PaymentAttempt, now: datetime) -> dict:
         "extra_minor": attempt.amount_minor - order.amount_minor,
         "card": {"number": attempt.card_number,
                  "holder": attempt.card_holder or ""},
+        # Riki Pay's own page for this same payment, or null. An extra, not
+        # the way to pay: everything needed is in the lines above.
+        "pay_url": attempt.pay_url,
         # Counted here rather than sent as a time for the page to subtract
         # from: a phone whose clock is ten minutes out would otherwise show
         # ten minutes that do not exist.
@@ -266,6 +269,21 @@ async def cancel_remote(payment_ids: list[str | None]) -> None:
     for payment_id in payment_ids:
         if payment_id:
             await api.cancel_payment(payment_id)
+
+
+def _return_url() -> str | None:
+    """Where Riki Pay's own page sends the customer back to: the order page.
+
+    Without the reference in it, on purpose. The order page opens the order
+    this browser placed, which is the one whose link was just followed; a
+    reference in a URL handed to another service is a reference in that
+    service's logs. An absolute link or nothing (`public_links`): a relative
+    one means nothing to Riki Pay.
+    """
+    from app.services import public_links
+
+    base = public_links.base_url()
+    return f"{base}/editor/#order" if base else None
 
 
 def _deadline(asked_at: datetime, expires_in_s: int | None,
@@ -368,7 +386,8 @@ async def start(session: AsyncSession, order: Order) -> dict | None:
     order_sum = order.amount_minor // api.MINOR_PER_SUM
     asked_at = _now()
     try:
-        created = await api.create_payment(order_sum, order.human_ref)
+        created = await api.create_payment(order_sum, order.human_ref,
+                                           return_url=_return_url())
     except api.RikiPayError as exc:
         return await _failed(session, order, asked_at, str(exc),
                              cancel=exc.payment_id)
@@ -408,6 +427,7 @@ async def start(session: AsyncSession, order: Order) -> dict | None:
     attempt.amount_minor = created.amount_sum * api.MINOR_PER_SUM
     attempt.card_number = created.card_number
     attempt.card_holder = created.card_holder
+    attempt.pay_url = created.pay_url
     attempt.expires_at = _deadline(asked_at, created.expires_in_s,
                                    order.human_ref)
     attempt.created_at = asked_at
@@ -425,10 +445,12 @@ async def start(session: AsyncSession, order: Order) -> dict | None:
         return (None if not await payment_outstanding(session, order)
                 else await public_state(session, order))
     # The first real answer is the first time anybody sees what Riki Pay
-    # actually sends, so its shape goes in the log (never its key).
+    # actually sends, so its shape goes in the log (never its key, and never
+    # the link to its page — only whether there was one we could use).
     log.info("rikipay.created", order=order.human_ref,
              payment_id=created.payment_id, amount=created.amount_sum,
-             expires_in=created.expires_in_s, answer=sorted(created.raw))
+             expires_in=created.expires_in_s, answer=sorted(created.raw),
+             pay_page=created.pay_url is not None)
     return _open_view(order, attempt, _now())
 
 

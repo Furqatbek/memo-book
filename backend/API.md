@@ -381,7 +381,7 @@ drops all of it the moment the transfer is confirmed:
 |---|---|
 | `receipt_accepted` | `true` while a transfer is still owed. The receipt box and the card live and die with it. |
 | `pay_card` | `{number, holder}` — the plain card (`PAY_CARD_NUMBER`), confirmed by hand. |
-| `pay_auto` | Present only when the order is offered Riki Pay (A114). `{"state": "none"}` — no request yet, ask for one; `{"state": "open", "amount_minor", "extra_minor", "card": {number, holder}, "seconds_left"}` — show these, not `pay_card`; `{"state": "expired"}` — the time ran out, offer to ask again; `{"state": "unavailable"}` — show `pay_card`. `seconds_left` is counted by the server and is `null` when Riki Pay gave no usable limit. |
+| `pay_auto` | Present only when the order is offered Riki Pay (A114). `{"state": "none"}` — no request yet, ask for one; `{"state": "open", "amount_minor", "extra_minor", "card": {number, holder}, "pay_url", "seconds_left"}` — show these, not `pay_card`; `{"state": "expired"}` — the time ran out, offer to ask again; `{"state": "unavailable"}` — show `pay_card`. `seconds_left` is counted by the server and is `null` when Riki Pay gave no usable limit. `pay_url` is the link to Riki Pay's own page for this same payment, or `null`: it is passed on only when it leads to the address Riki Pay's API is on (`RIKIPAY_API_URL` — same scheme, host and port), so a client may show it as a link but must not rely on it being there. |
 | `transfer_confirmed_at` | When Riki Pay confirmed the transfer, else `null`. |
 
 ### Ask Riki Pay for the payment details — `POST /api/v1/orders/{human_ref}/pay`
@@ -392,6 +392,7 @@ access logs. Same door as the status: wrong phone ≡ unknown reference.
 ```json
 { "pay_auto": { "state": "open", "amount_minor": 29900100, "extra_minor": 100,
                 "card": { "number": "9860010102020303", "holder": "" },
+                "pay_url": "https://pay.icefr.uz/pay/1797627662",
                 "seconds_left": 870 } }
 ```
 

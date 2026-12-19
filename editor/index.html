@@ -6,7 +6,7 @@
   <meta name="robots" content="noindex">
   <title>RS Pixel — Book editor</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='5' y='4' width='22' height='24' rx='3' fill='%232456d6'/%3E%3Crect x='9' y='9' width='14' height='9' rx='1.5' fill='white' opacity='.92'/%3E%3Crect x='9' y='21' width='10' height='2.5' rx='1.25' fill='white' opacity='.7'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="editor.css?v=20261218b">
+  <link rel="stylesheet" href="editor.css?v=20261219a">
   <script src="config.js?v=20260826"></script>
 </head>
 <body>
@@ -448,6 +448,19 @@
                     data-i18n="order.copyCard"></button>
             <p id="pa-timer" class="pa-timer hidden"></p>
             <p class="pay-note" data-i18n="pay.autoNote"></p>
+            <!-- Riki Pay's own page for this same payment. An extra: the
+                 card and the amount above are everything that is needed.
+                 Shown only when the server passed a link on, and it only
+                 passes one on that leads to Riki Pay (A114). Asked to open
+                 in a new tab, so the order stays open behind it — but the
+                 line under it does not promise one: a browser inside
+                 another app may open the link in place, and then the way
+                 back is the back button or the address Riki Pay was given
+                 to return to. -->
+            <a id="pa-link" class="btn pa-link hidden" target="_blank"
+               rel="noopener noreferrer"><span data-i18n="pay.openPage"></span><svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 13.5V19a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5.5" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
+            <p id="pa-link-note" class="pay-note pa-quiet hidden"
+               data-i18n="pay.openPageNote"></p>
             <p class="pay-note pa-quiet" data-i18n="pay.sentNote"></p>
           </div>
           <div id="pa-expired" class="pa-expired hidden">
@@ -496,6 +509,6 @@
     </div>
   </section>
 
-  <script type="module" src="js/app.js?v=20261218b"></script>
+  <script type="module" src="js/app.js?v=20261219a"></script>
 </body>
 </html>
